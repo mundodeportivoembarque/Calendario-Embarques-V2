@@ -104,9 +104,9 @@
   }
   tbody td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle;}
   tbody tr:hover{background:#f9fafd;}
-  .badge-marca-ADIDAS{background:#ffe1e1;color:#9d0000;}
-  .badge-marca-REEBOK{background:#dbe9fb;color:#0d4a8c;}
-  .badge-marca-ADI_RBK{background:linear-gradient(90deg,#ffe1e1 50%,#dbe9fb 50%);color:#3a2a2a;}
+  .badge-marca-ADIDAS{background:#e2e4e9;color:#111111;}
+  .badge-marca-REEBOK{background:#ffe1e1;color:#C00000;}
+  .badge-marca-ADI_RBK{background:linear-gradient(90deg,#e2e4e9 50%,#ffe1e1 50%);color:#1c2333;}
   .badge-tipo-CONSUMO{background:#dff0ff;color:#0b5aa8;}
   .badge-tipo-DEPCO{background:#e4e7ef;color:#3a4360;}
   .badge-tipo-CONSOLIDADO_OTN{background:#fde9d9;color:#8a4a12;}
@@ -175,9 +175,9 @@
   .tag-tipo-CONSOLIDADO_OTN{background:#C55A11;color:#fff;font-weight:700;padding:4px 10px;border-radius:6px;font-size:11.5px;text-transform:uppercase;}
   .tag-consol{background:#eee;color:#555;font-weight:600;padding:4px 10px;border-radius:6px;font-size:11.5px;}
   .tag-marca{font-weight:800;font-size:11.5px;padding:4px 10px;border-radius:6px;}
-  .tag-marca.ADIDAS{background:#C00000;color:#fff;}
-  .tag-marca.REEBOK{background:#0d4a8c;color:#fff;}
-  .tag-marca.ADI_RBK{background:linear-gradient(90deg,#C00000 50%,#0d4a8c 50%);color:#fff;}
+  .tag-marca.ADIDAS{background:#111111;color:#fff;}
+  .tag-marca.REEBOK{background:#C00000;color:#fff;}
+  .tag-marca.ADI_RBK{background:linear-gradient(90deg,#111111 50%,#C00000 50%);color:#fff;}
   .gantt-scroll{overflow-x:auto;padding:14px;}
   .gantt-grid{display:grid;grid-auto-rows:min-content;position:relative;}
   .day-head{
@@ -329,8 +329,8 @@
     display:flex;gap:16px;align-items:center;font-weight:700;
   }
   .brand-col-head{background:#f6f8fc;}
-  .brand-col-head.ADIDAS{color:#9d0000;}
-  .brand-col-head.REEBOK{color:#0d4a8c;}
+  .brand-col-head.ADIDAS{color:#111111;}
+  .brand-col-head.REEBOK{color:#C00000;}
   .micro-table-wrap{overflow-x:auto;}
   .micro-table{min-width:1400px;}
   .micro-table td{font-size:12px;max-width:220px;}
@@ -377,8 +377,8 @@
   .kpi-card .kpi-lbl{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px;}
   .kpi-card .kpi-val{font-size:20px;font-weight:800;color:var(--navy);font-variant-numeric:tabular-nums;}
   .kpi-card .kpi-sub{font-size:11px;color:var(--muted);}
-  .kpi-card.adidas{border-left:4px solid #C00000;}
-  .kpi-card.reebok{border-left:4px solid #0d4a8c;}
+  .kpi-card.adidas{border-left:4px solid #111111;}
+  .kpi-card.reebok{border-left:4px solid #C00000;}
   .kpi-card.total{border-left:4px solid var(--ok);}
   .kpi-card.top{border-left:4px solid var(--accent);}
   .resumen-controls-bar{
@@ -539,9 +539,9 @@ body.hide-global-tools #btnImport {
   .cd-gantt-bar.lvl-low{background:#2e7d32;color:#fff;}
   .cd-gantt-bar.lvl-med{background:#ef6c00;color:#fff;}
   .cd-gantt-bar.lvl-high{background:#c62828;color:#fff;}
-  .cd-gantt-bar.brand-adidas{background:#C00000;color:#fff;}
-  .cd-gantt-bar.brand-reebok{background:#0d4a8c;color:#fff;}
-  .cd-gantt-bar.brand-adirbk{background:linear-gradient(90deg,#C00000 50%,#0d4a8c 50%);color:#fff;}
+  .cd-gantt-bar.brand-adidas{background:#111111;color:#fff;}
+  .cd-gantt-bar.brand-reebok{background:#C00000;color:#fff;}
+  .cd-gantt-bar.brand-adirbk{background:linear-gradient(90deg,#111111 50%,#C00000 50%);color:#fff;}
   .cd-gantt-bar.st-arribo{background:#2e7d32;color:#fff;}
   .cd-gantt-bar.st-transito{background:#d97706;color:#fff;}
   .cd-ramp-cell{
@@ -573,8 +573,8 @@ body.hide-global-tools #btnImport {
   </div>
   <div class="tabs">
     <button class="tab active" data-view="inputs">📋 Tabla de Entradas</button>
-    <button class="tab" data-view="adidas">🔴 Vista Adidas</button>
-    <button class="tab" data-view="reebok">🔵 Vista Reebok</button>
+    <button class="tab" data-view="adidas">⚫ Vista Adidas</button>
+    <button class="tab" data-view="reebok">🔴 Vista Reebok</button>
     <button class="tab" data-view="consolidado">📊 Vista Consolidada</button>
     <button class="tab" data-view="microprocesos">🔬 Microprocesos y Tareas</button>
     <button class="tab" data-view="resumen">📑 Hoja de Resúmenes</button>
@@ -663,7 +663,7 @@ body.hide-global-tools #btnImport {
 <!-- ============ VIEW: ADIDAS ============ -->
 <div class="view" id="view-adidas">
   <div class="card-head" style="margin-bottom:6px;">
-    <h2 style="color:var(--navy);font-size:18px;">🔴 Gantt de embarques — ADIDAS</h2>
+    <h2 style="color:var(--navy);font-size:18px;">⚫ Gantt de embarques — ADIDAS</h2>
   </div>
   <p class="muted" style="margin:0 0 10px 0;font-size:12px;">Incluye embarques marcados como ADIDAS y como <b>ADI &amp; RBK</b> (filtrados por mes de arribo aproximado al CD). Puedes <b>arrastrar y soltar</b> las actividades para moverlas de día y actualizar el estado de arribo al CD.</p>
   <div class="filter-bar" data-view="adidas"></div>
@@ -673,7 +673,7 @@ body.hide-global-tools #btnImport {
 <!-- ============ VIEW: REEBOK ============ -->
 <div class="view" id="view-reebok">
   <div class="card-head" style="margin-bottom:6px;">
-    <h2 style="color:var(--navy);font-size:18px;">🔵 Gantt de embarques — REEBOK</h2>
+    <h2 style="color:var(--navy);font-size:18px;">🔴 Gantt de embarques — REEBOK</h2>
   </div>
   <p class="muted" style="margin:0 0 10px 0;font-size:12px;">Incluye embarques marcados como REEBOK y como <b>ADI &amp; RBK</b> (filtrados por mes de arribo aproximado al CD). Puedes <b>arrastrar y soltar</b> las actividades para moverlas de día y actualizar el estado de arribo al CD.</p>
   <div class="filter-bar" data-view="reebok"></div>
@@ -858,8 +858,8 @@ body.hide-global-tools #btnImport {
           <label>Filtrar por Marca</label>
           <select id="resumenBrandFilter">
             <option value="TODAS">TODAS</option>
-            <option value="ADIDAS">🔴 ADIDAS</option>
-            <option value="REEBOK">🔵 REEBOK</option>
+            <option value="ADIDAS">⚫ ADIDAS</option>
+            <option value="REEBOK">🔴 REEBOK</option>
           </select>
         </div>
         <div class="field" style="min-width:155px;">
@@ -1055,13 +1055,13 @@ const AREA_PERMISSIONS = {
     canEditCD: true
   },
   producto_adidas: {
-    label: "🔴 Producto Adidas",
+    label: "⚫ Producto Adidas",
     tabs: ["adidas", "consolidado", "resumen", "arribos_cd"],
     canEditAll: false,
     canEditCD: false
   },
   producto_reebok: {
-    label: "🔵 Producto Reebok",
+    label: "🔴 Producto Reebok",
     tabs: ["reebok", "consolidado", "resumen", "arribos_cd"],
     canEditAll: false,
     canEditCD: false
@@ -1839,7 +1839,7 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
 
   let bloquesHtml = "";
   Object.values(grupos).forEach(g => {
-    const badgeColor = g.marca === "ADIDAS" ? "#C00000" : (g.marca === "REEBOK" ? "#0d4a8c" : "#4b3869");
+    const badgeColor = g.marca === "ADIDAS" ? "#111111" : (g.marca === "REEBOK" ? "#C00000" : "#4b3869");
     let filasHtml = "";
 
     g.items.forEach(it => {
@@ -2175,7 +2175,7 @@ function renderAlertsUI(alerts){
         const idealFmt = a.idealDateStr ? fmtDMY(parseISO(a.idealDateStr)) : "antes";
         return `<li><b>${escapeHtml(a.shipmentName)}</b> (${marcaLabel(a.marca)}): ⏱️ <b>Riesgo SLA con CD (Adelanto COMEX)</b> — <i>"${escapeHtml(a.activityLabel)}"</i> debía enviarse el ${idealFmt} (déficit de <b>${a.slaDeficitDays} día(s) hábil(es)</b>). Reprogramada para <b>${fmtDMY(a.dueDate)}</b>.</li>`;
       }
-      return `<li><b>${escapeHtml(a.shipmentName)}</b> [<span style="font-weight:800;color:${a.marca==='ADIDAS'?'#C00000':'#0d4a8c'};">${marcaLabel(a.marca)}</span>]: La actividad <i>"${escapeHtml(a.activityLabel)}"</i> debió completarse el ${fmtDMY(a.dueDate)}.</li>`;
+      return `<li><b>${escapeHtml(a.shipmentName)}</b> [<span style="font-weight:800;color:${a.marca==='ADIDAS'?'#111111':'#C00000'};">${marcaLabel(a.marca)}</span>]: La actividad <i>"${escapeHtml(a.activityLabel)}"</i> debió completarse el ${fmtDMY(a.dueDate)}.</li>`;
     }).join("");
     return `
       <div class="alert-banner danger">
@@ -4184,12 +4184,12 @@ function renderResumenKPIs(rawList){
       <span class="kpi-sub">Consolidado de ${Math.ceil(rawList.length / 3)} bloques</span>
     </div>
     <div class="kpi-card adidas">
-      <span class="kpi-lbl">🔴 Total Adidas</span>
+      <span class="kpi-lbl">⚫ Total Adidas</span>
       <span class="kpi-val">${totAdidas.toLocaleString()}</span>
       <span class="kpi-sub">${pctAdi} del total mensual</span>
     </div>
     <div class="kpi-card reebok">
-      <span class="kpi-lbl">🔵 Total Reebok</span>
+      <span class="kpi-lbl">🔴 Total Reebok</span>
       <span class="kpi-val">${totReebok.toLocaleString()}</span>
       <span class="kpi-sub">${pctRbk} del total mensual</span>
     </div>
@@ -4805,9 +4805,9 @@ function renderCdContainersGantt(enriched){
   } else if(colorMode === "marca"){
     legendEl.innerHTML = `
       <span class="muted" style="font-weight:700;text-transform:uppercase;font-size:11px;">Código de Color (Marca):</span>
-      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:#C00000;"></span>ADIDAS</span>
-      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:#0d4a8c;"></span>REEBOK</span>
-      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:linear-gradient(90deg,#C00000 50%,#0d4a8c 50%);"></span>ADIDAS-RBK</span>
+      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:#111111;"></span>ADIDAS</span>
+      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:#C00000;"></span>REEBOK</span>
+      <span class="cd-cnt-legend-item"><span class="cd-cnt-swatch" style="background:linear-gradient(90deg,#111111 50%,#C00000 50%);"></span>ADIDAS-RBK</span>
     `;
   } else {
     legendEl.innerHTML = `

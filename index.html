@@ -550,6 +550,27 @@ body.hide-global-tools #btnImport {
   }
   .cd-ramp-cell.peak{background:#fde3e3;color:#a81c1c;}
   .cd-ramp-cell.active{background:#e2efda;color:#1e4620;}
+  .emb-deep-banner{
+    background:linear-gradient(90deg, #fffbe6 0%, #fff3cd 100%);
+    border-bottom:2px solid #f0e2a3;
+    color:#5c4600;
+    padding:9px 24px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    flex-wrap:wrap;
+    font-size:12.5px;
+  }
+  .emb-deep-banner .emb-pill-hl{
+    background:#1B2A4A;
+    color:#FFD966;
+    font-weight:800;
+    padding:3px 10px;
+    border-radius:6px;
+    font-size:12px;
+    letter-spacing:.3px;
+  }
 </style>
 </head>
 <body>
@@ -563,6 +584,7 @@ body.hide-global-tools #btnImport {
       </div>
     </div>
     <div class="toolbar-actions">
+      <input type="text" id="globalShipmentSearch" placeholder="🔍 Filtrar embarque (ej. PANAMA 70)…" style="padding:6px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.12);color:#fff;font-size:12px;width:215px;" title="Filtra un embarque específico en todas las pestañas">
       <div class="sync-indicator" id="syncIndicator"><span class="sync-dot" id="syncDot"></span><span id="syncLabel">Iniciando…</span></div>
       <button class="btn ghost" id="btnSyncCloud" title="Forzar sincronización local hacia Firebase">🔄 Subir a Nube</button>
       <button class="btn ghost" id="btnExport">⬇ Exportar (JSON)</button>
@@ -582,6 +604,7 @@ body.hide-global-tools #btnImport {
     <button class="tab" data-view="alertas_config">📧 Alertas y Correos</button>
   </div>
 </div>
+<div id="globalShipmentBanner" class="emb-deep-banner no-print" style="display:none;"></div>
 <div id="firebaseErrorBanner" style="display:none;" class="alerts-container no-print">
   <div class="alert-banner danger" style="margin:10px 24px 0 24px;">
     <span class="alert-icon">🔒</span>
@@ -1083,6 +1106,75 @@ const AREA_PERMISSIONS = {
 const urlParams = new URLSearchParams(window.location.search);
 const currentAreaKey = (urlParams.get("area") || "").toLowerCase().trim();
 const currentAreaCfg = AREA_PERMISSIONS[currentAreaKey] || null;
+const initialDeepEmbarque = (urlParams.get("embarque") || "").trim();
+const initialDeepMarca = (urlParams.get("marca") || "").toUpperCase().trim();
+let globalShipmentFilter = initialDeepEmbarque;
+let deepLinkNavApplied = false;
+
+function normalizeEmbCompare(str) {
+  const clean = String(str || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+  // Strip leading zeros on numbers so "PANAMA 070" and "PANAMA 70" match identically
+  return clean.replace(/ 0+(\d+) /g, "$1");
+}
+
+function matchesGlobalShipmentName(candidateName) {
+  if (!globalShipmentFilter) return true;
+  const qNorm = normalizeEmbCompare(globalShipmentFilter);
+  if (!qNorm) return true;
+  const cNorm = normalizeEmbCompare(candidateName);
+  if (!cNorm) return false;
+  if (cNorm === qNorm) return true;
+  // Exact token-aware substring match (avoid "PANAMA 7" matching "PANAMA 70")
+  const paddedC = " " + cNorm + " ";
+  const paddedQ = " " + qNorm + " ";
+  return paddedC.includes(paddedQ) || paddedQ.includes(paddedC);
+}
+
+function switchCalendarTab(viewKey) {
+  const tabBtn = document.querySelector(`.tabs .tab[data-view="${viewKey}"]`);
+  if (tabBtn) tabBtn.click();
+}
+
+function renderGlobalShipmentBanner() {
+  const banner = document.getElementById("globalShipmentBanner");
+  const inp = document.getElementById("globalShipmentSearch");
+  if (inp && document.activeElement !== inp) inp.value = globalShipmentFilter || "";
+  if (!banner) return;
+  if (!globalShipmentFilter) {
+    banner.style.display = "none";
+    return;
+  }
+  const matchedShipments = getShipmentsArray().filter(s => matchesGlobalShipmentName(s.nombre));
+  const firstMatch = matchedShipments[0] || null;
+  const infoText = firstMatch
+    ? `· <b>${escapeHtml(firstMatch.nombre)}</b> (${marcaLabel(firstMatch.marca)} · ${tipoLabel(firstMatch.tipo)} · Arribo CD aprox: <b>${getEstimatedCDDate(firstMatch) ? fmtDMY(getEstimatedCDDate(firstMatch)) : "—"}</b> · ${getShipmentArrivalStatus(firstMatch)})`
+    : `· <i>Buscando coincidencias en el cronograma…</i>`;
+
+  const quickTabs = [
+    ["adidas", "⚫ Gantt Adidas"],
+    ["reebok", "🔴 Gantt Reebok"],
+    ["microprocesos", "🔬 Microprocesos"],
+    ["resumen", "📑 Hoja Resúmenes"],
+    ["arribos_cd", "🚚 Arribos CD"]
+  ].filter(([vk]) => currentAreaCfg && currentAreaCfg.tabs.includes(vk));
+
+  banner.style.display = "flex";
+  banner.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span class="emb-pill-hl">🚢 EMBARQUE: ${escapeHtml(globalShipmentFilter.toUpperCase())}</span>
+      <span>${infoText}</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      ${quickTabs.map(([vk, lbl]) => `<button type="button" class="btn small" style="background:#fff;color:var(--navy);border-color:#d0d7de;" onclick="switchCalendarTab('${vk}')">${lbl}</button>`).join("")}
+      <button type="button" class="btn small danger" id="btnClearGlobalEmb">✖ Ver todos</button>
+    </div>
+  `;
+}
 
 function applyAreaAccessControl() {
   if (!currentAreaCfg) {
@@ -2533,6 +2625,16 @@ function renderConsolidated(){
   populateMonthPicker();
   const picker = document.getElementById("monthPicker");
   if(!picker) return;
+  if(globalShipmentFilter){
+    const matchSh = getShipmentsArray().find(s => matchesGlobalShipmentName(s.nombre));
+    if(matchSh){
+      const cd = getEstimatedCDDate(matchSh);
+      if(cd){
+        const ymTarget = `${cd.getFullYear()}-${String(cd.getMonth()+1).padStart(2,"0")}`;
+        if(Array.from(picker.options).some(o => o.value === ymTarget)) picker.value = ymTarget;
+      }
+    }
+  }
   const ym = picker.value || getAvailableMonths()[0];
   const [y,m] = ym.split("-").map(Number);
   const monthStart = new Date(y, m-1, 1);
@@ -2735,6 +2837,9 @@ function isFilterActive(viewKey){
   return !!(f && (f.year || f.month));
 }
 function shipmentMatchesFilter(viewKey, sh){
+  if(globalShipmentFilter){
+    return !!(sh && matchesGlobalShipmentName(sh.nombre));
+  }
   const f = viewFilters[viewKey];
   if(!f || (!f.year && !f.month)) return true;
   if(!sh) return false;
@@ -2811,6 +2916,7 @@ document.addEventListener("click",(e)=>{
   applyViewFilter(vk);
 });
 function renderAll(){
+  renderGlobalShipmentBanner();
   renderFilterBars();
   renderInputsTable();
   renderBrandView("ADIDAS","adidasContainer");
@@ -2823,6 +2929,25 @@ function renderAll(){
   renderArribosCD();
   renderEmailConfigView();
   checkAllAlerts();
+
+  if (globalShipmentFilter && !deepLinkNavApplied && Object.keys(state.shipmentsMap || {}).length > 0) {
+    deepLinkNavApplied = true;
+    const matched = getShipmentsArray().find(s => matchesGlobalShipmentName(s.nombre));
+    const targetBrand = initialDeepMarca || (matched ? matched.marca : "");
+    let preferredTab = null;
+    if (targetBrand.includes("REEBOK") && currentAreaCfg && currentAreaCfg.tabs.includes("reebok")) {
+      preferredTab = "reebok";
+    } else if (targetBrand.includes("ADIDAS") && currentAreaCfg && currentAreaCfg.tabs.includes("adidas")) {
+      preferredTab = "adidas";
+    } else if (currentAreaCfg && currentAreaCfg.tabs.includes("adidas")) {
+      preferredTab = "adidas";
+    } else if (currentAreaCfg && currentAreaCfg.tabs.includes("reebok")) {
+      preferredTab = "reebok";
+    } else if (currentAreaCfg && currentAreaCfg.tabs.includes("arribos_cd")) {
+      preferredTab = "arribos_cd";
+    }
+    if (preferredTab) switchCalendarTab(preferredTab);
+  }
 }
 function showToast(msg, kind){
   let t = document.getElementById("toastMsg");
@@ -3229,7 +3354,9 @@ function renderMicroShipmentOptions(preferFilteredShipment){
     return `<option value="${s.id}">${marcaLabel(s.marca)} · ${escapeHtml(s.nombre)} · ${tipoLabel(s.tipo)}${cdTxt}</option>`;
   }).join("");
   sel.innerHTML = html;
-  if(preferFilteredShipment && isFilterActive("microprocesos") && list.length && prev === INTERCOMPANY_KEY){
+  if(globalShipmentFilter && list.length){
+    sel.value = list[0].id;
+  } else if(preferFilteredShipment && isFilterActive("microprocesos") && list.length && prev === INTERCOMPANY_KEY){
     sel.value = list[0].id;
   } else if(prev===INTERCOMPANY_KEY || list.some(s=>s.id===prev)){
     sel.value = prev;
@@ -3682,6 +3809,10 @@ function getResumenRowsForMonth(targetMes, ignoreViewFilters, targetYear){
     const rows = resumenState.months[bucketMes] || [];
     rows.forEach(r => {
       if(!r) return;
+      if(globalShipmentFilter){
+        if(matchesGlobalShipmentName(r.embarque)) result.push(r);
+        return;
+      }
       if(!ignoreViewFilters){
         if(resumenState.brandFilter && resumenState.brandFilter !== "TODAS"){
           if(resolveMarca(r.marca) !== resumenState.brandFilter) return;
@@ -4675,6 +4806,9 @@ function getFilteredArribosCD(){
     const cdDate = getEstimatedCDDate(sh);
     return { sh, cdDate, cdTime: cdDate ? cdDate.getTime() : Number.MAX_SAFE_INTEGER };
   }).filter(item => {
+    if(globalShipmentFilter){
+      return matchesGlobalShipmentName(item.sh.nombre);
+    }
     if(filterYear && (!item.cdDate || item.cdDate.getFullYear() !== filterYear)) return false;
     if(filterMonth && (!item.cdDate || (item.cdDate.getMonth() + 1) !== filterMonth)) return false;
     if(filterEmp && filterEmp !== "TODAS" && getShipmentEmpresa(item.sh) !== filterEmp) return false;
@@ -5026,7 +5160,26 @@ document.getElementById("btnExportArribosCD").addEventListener("click", ()=>{
 /* =========================================================
    INICIALIZACIÓN
 ========================================================= */
+window.switchCalendarTab = switchCalendarTab;
+document.addEventListener("input", (e) => {
+  if (e.target && e.target.id === "globalShipmentSearch") {
+    globalShipmentFilter = e.target.value.trim();
+    renderAll();
+  }
+});
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest("#btnClearGlobalEmb")) {
+    globalShipmentFilter = "";
+    const url = new URL(window.location.href);
+    url.searchParams.delete("embarque");
+    url.searchParams.delete("marca");
+    window.history.replaceState({}, "", url.toString());
+    renderAll();
+  }
+});
+
 if (applyAreaAccessControl()) {
+  renderGlobalShipmentBanner();
   initFirebase();
   setTimeout(checkAllAlerts, 3000);
   setInterval(checkAllAlerts, 60000);

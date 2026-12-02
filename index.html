@@ -491,6 +491,23 @@ body.hide-global-tools #btnSyncCloud,
 body.hide-global-tools #btnImport {
   display: none !important;
 }
+/* Modo consulta (?area=tracking): sin herramientas de carga/edición ni respaldo completo */
+body.view-only-mode #btnExport,
+body.view-only-mode #resumenDropzone,
+body.view-only-mode #btnClearResumenMonth,
+body.view-only-mode #btnRemoveResumenGroup,
+body.view-only-mode #resumenGroupSelect,
+body.view-only-mode button[data-action="reset-dates"] {
+  display: none !important;
+}
+body.view-only-mode .field:has(#resumenGroupSelect) {
+  display: none !important;
+}
+body.view-only-mode input.arribos-input:disabled,
+body.view-only-mode select.arrival-status-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.9;
+}
 .role-badge-topbar {
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.28);
@@ -1100,12 +1117,22 @@ const AREA_PERMISSIONS = {
     tabs: ["inputs", "adidas", "reebok", "consolidado", "resumen", "arribos_cd"],
     canEditAll: true,
     canEditCD: true
+  },
+  // Consulta desde el Tracking de Compra KSM (pestaña "Ingresos por Mes"): solo lectura total
+  tracking: {
+    label: "🔍 Consulta · Tracking KSM",
+    tabs: ["consolidado", "resumen", "arribos_cd"],
+    canEditAll: false,
+    canEditCD: false,
+    viewOnly: true
   }
 };
 
 const urlParams = new URLSearchParams(window.location.search);
 const currentAreaKey = (urlParams.get("area") || "").toLowerCase().trim();
 const currentAreaCfg = AREA_PERMISSIONS[currentAreaKey] || null;
+// Modo consulta: bloquea toda escritura (Firebase y archivos) y el envío automático de correos
+window.__CAL_VIEW_ONLY = Boolean(currentAreaCfg && currentAreaCfg.viewOnly);
 const initialDeepEmbarque = (urlParams.get("embarque") || "").trim();
 const initialDeepMarca = (urlParams.get("marca") || "").toUpperCase().trim();
 let globalShipmentFilter = initialDeepEmbarque;
@@ -1215,6 +1242,19 @@ function applyAreaAccessControl() {
   }
   if (!currentAreaCfg.canEditCD) {
     document.body.classList.add("no-cd-edit");
+  }
+  if (currentAreaCfg.viewOnly) {
+    document.body.classList.add("view-only-mode", "readonly-mode", "no-cd-edit", "hide-global-tools");
+    // Desactivar cualquier campo editable que se dibuje (tablas de arribos, selector de estado, etc.)
+    const lockEditable = (root) => {
+      (root || document).querySelectorAll("input.arribos-input, select.arrival-status-select, #resumenFileInput").forEach(el => {
+        el.disabled = true;
+        el.setAttribute("tabindex", "-1");
+        el.title = "Solo lectura (consulta desde Tracking KSM)";
+      });
+    };
+    lockEditable(document);
+    new MutationObserver(() => lockEditable(document)).observe(document.body, { childList: true, subtree: true });
   }
 
   const allowedSet = new Set(currentAreaCfg.tabs);
@@ -1734,6 +1774,7 @@ function getShipmentArrivalStatus(sh){
   return (sh && sh.estadoArribo === "YA ARRIBÓ") ? "YA ARRIBÓ" : "EN TRÁNSITO";
 }
 function setShipmentArrivalStatus(id, newStatus){
+  if(window.__CAL_VIEW_ONLY){ renderAll(); return; }
   const sh = state.shipmentsMap[id];
   if(!sh) return;
   sh.estadoArribo = newStatus;
@@ -2008,6 +2049,8 @@ function enviarAlertaPorPowerAutomate(alertas, options) {
   const opts = options || {};
   const isManual = !!opts.manual;
   const targetRoleKey = opts.roleKey || null;
+  // En modo consulta (abierto desde el Tracking KSM) nunca se disparan correos automáticos
+  if (window.__CAL_VIEW_ONLY && !isManual) return;
 
   if (!alertas || alertas.length === 0) {
     if (isManual) showToast("ℹ️ No hay actividades pendientes ni atrasadas para enviar", "error");
@@ -2965,6 +3008,7 @@ function showToast(msg, kind){
   t._hideTimer = setTimeout(()=>{ t.style.opacity="0"; }, 2200);
 }
 function pushAllToFirebase(){
+  if(window.__CAL_VIEW_ONLY) return;
   if(!cloudMode || !shipmentsRef) return;
   shipmentsRef.set(state.shipmentsMap);
   holidaysRef.set(state.holidays);
@@ -2977,6 +3021,7 @@ function pushAllToFirebase(){
   showToast("🔄 Datos locales subidos exitosamente a Firebase");
 }
 function saveShipment(id, data){
+  if(window.__CAL_VIEW_ONLY){ renderAll(); return; }
   state.shipmentsMap[id] = data;
   saveLocalBackup();
   if(cloudMode && shipmentsRef){
@@ -2985,6 +3030,7 @@ function saveShipment(id, data){
   renderAll();
 }
 function deleteShipment(id){
+  if(window.__CAL_VIEW_ONLY) return;
   const delIds = microState.items.filter(it=> it.shipmentId === id).map(it=>it.id);
   microState.items = microState.items.filter(it=> it.shipmentId !== id);
   delete state.shipmentsMap[id];
@@ -2996,6 +3042,7 @@ function deleteShipment(id){
   renderAll();
 }
 function saveHolidays(list){
+  if(window.__CAL_VIEW_ONLY) return;
   state.holidays = list;
   saveLocalBackup();
   if(cloudMode && holidaysRef){
@@ -3262,6 +3309,7 @@ function cleanTaskItem(item) {
   return clean;
 }
 function microPersist(updates){
+  if(window.__CAL_VIEW_ONLY) return;
   saveLocalBackup();
   if(!(cloudMode && microRef)) return;
   microRef.update(updates).catch(err=> console.warn("Modo local guardado:", err));
@@ -3298,6 +3346,7 @@ function generateTasksForShipment(shipment){
   }));
 }
 function microCreateIfMissing(tasks){
+  if(window.__CAL_VIEW_ONLY) return;
   if(!(cloudMode && microRef)) return;
   tasks.forEach(t=>{
     if(!t || !t.id) return;
@@ -3764,6 +3813,7 @@ function getResumenPeriodLabel(){
   return `${mPart} · ${yPart}`;
 }
 function resumenSave(){
+  if(window.__CAL_VIEW_ONLY) return;
   saveLocalBackup();
   if(cloudMode && resumenRef){
     resumenRef.set(resumenState.months).catch(e=>console.warn(e));
@@ -4222,6 +4272,7 @@ function processWorkbook(workbook, mes, fileName, log, ctx){
   }
 }
 function handleResumenFiles(fileList){
+  if(window.__CAL_VIEW_ONLY) return;
   const log = [];
   const files = Array.from(fileList);
   let pending = files.length;
@@ -4693,6 +4744,7 @@ document.getElementById("btnExportResumen").addEventListener("click", () => {
    Cruza fechas de Tabla de Entradas + cantidades/cartones LPN de Hoja de Resúmenes
 ========================================================= */
 function saveArribosManualField(shipmentKey, field, value){
+  if(window.__CAL_VIEW_ONLY) return;
   if(!arribosManualState[shipmentKey]) arribosManualState[shipmentKey] = {};
   arribosManualState[shipmentKey][field] = value;
   saveLocalBackup();

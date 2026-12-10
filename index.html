@@ -299,6 +299,10 @@
     outline: 2px solid var(--danger) !important;
     outline-offset: 1px;
   }
+  .act-bar.is-done{
+    outline: 2px solid #2e7d32 !important;
+    outline-offset: 1px;
+  }
   @keyframes alertPulse {
     0% { box-shadow: 0 0 0 0 rgba(192, 0, 0, 0.7); }
     70% { box-shadow: 0 0 0 6px rgba(192, 0, 0, 0); }
@@ -1040,7 +1044,7 @@ body.hide-global-tools #btnImport {
     </div>
 
     <div id="emailLastSentBanner" style="background:#f6f8fc;border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-      <span id="emailAutoStatusText">Estado automático (9:00 AM días laborables): Verificando...</span>
+      <span id="emailAutoStatusText">Envío programado (9:00 AM días laborables, Power Automate): Verificando...</span>
       <button class="btn small ghost" id="btnResetDailyLock" style="color:var(--navy);background:#fff;border-color:#d0d7de;" title="Permite que el envío automático vuelva a ejecutarse hoy">↺ Restablecer bloqueo diario</button>
     </div>
 
@@ -1315,8 +1319,10 @@ function initFirebase(){
     arribosManualRef = db.ref(FIREBASE_PATH + "/arribos_cd_manual");
     emailConfigRef = db.ref(FIREBASE_PATH + "/email_config");
     emailLogRef = db.ref(FIREBASE_PATH + "/email_last_sent");
+    emailOutboxRef = db.ref(FIREBASE_PATH + "/email_outbox");
     connectedRef = db.ref(".info/connected");
     emailConfigRef.on("value", (snap)=>{
+      emailConfigLoaded = true;
       const val = snap.val();
       if(val && typeof val === "object"){
         const toObj = val.to || (!val.cc ? val : {});
@@ -1334,6 +1340,7 @@ function initFirebase(){
       }
     });
     emailLogRef.on("value", (snap)=>{
+      emailLogLoaded = true;
       const val = snap.val();
       if(val){
         emailConfigState.lastAutoSentDate = val;
@@ -1361,6 +1368,7 @@ function initFirebase(){
     });
     
     holidaysRef.on("value",(snap)=>{
+      holidaysLoadedForEmail = true;
       const val = snap.val();
       if(val) state.holidays = Array.isArray(val) ? val : Object.values(val);
       const hBox = document.getElementById("holidaysBox");
@@ -1522,13 +1530,36 @@ function isTaskCompleteForBrand(task, brand){
   return task.status === "COMPLETO" || task.status === "N/A";
 }
 
+// Normaliza nombres de actividad para compararlos: sin tildes, sin mayúsculas,
+// sin asteriscos / dos puntos / barras ni espacios dobles.
+function normActName(s){
+  return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+// Nombre ORIGINAL de plantilla de una tarea generada automáticamente (id "t_<embarque>_<ord>").
+// Permite que la tarea siga conectada a su barra aunque luego se le cambie el nombre.
+function microTemplateActOf(task, sh){
+  if(!task || !task.id || String(task.id).indexOf("t_") !== 0) return "";
+  const m = String(task.id).match(/_(\d+)$/);
+  if(!m) return "";
+  const tpl = TASK_TEMPLATES[(sh && sh.tipo) || task.proc] || [];
+  const hit = tpl.find(t => t.ord === Number(m[1]));
+  return hit ? hit.act : "";
+}
+// Tareas de microprocesos del embarque que alimentan una barra del Gantt
+function getRelatedMicroTasks(sh, barKey, barLabel){
+  let map = GANTT_TO_MICRO_MAPPING[barKey];
+  if(map && !Array.isArray(map)) map = map[sh.tipo] || [];
+  const names = (map || [barLabel]).map(normActName).filter(Boolean);
+  if(!names.length) return [];
+  return microState.items.filter(t => {
+    if(t.shipmentId !== sh.id) return false;
+    const cands = [normActName(t.act), normActName(microTemplateActOf(t, sh))].filter(Boolean);
+    return names.some(n => cands.includes(n));
+  });
+}
 function isBarTaskCompletedInMicro(sh, barKey, barLabel, targetBrand){
-  const shMicroItems = microState.items.filter(it=> it.shipmentId === sh.id);
-  if(shMicroItems.length === 0) return false;
-  const possibleTaskNames = GANTT_TO_MICRO_MAPPING[barKey] || [barLabel];
-  const relatedTasks = shMicroItems.filter(t =>
-    possibleTaskNames.some(name => t.act && t.act.toLowerCase().includes(name.toLowerCase()))
-  );
+  const relatedTasks = getRelatedMicroTasks(sh, barKey, barLabel);
   if(relatedTasks.length === 0) return false;
   return relatedTasks.every(task => isTaskCompleteForBrand(task, targetBrand || null));
 }
@@ -1537,7 +1568,7 @@ function getCdDependentSpecs(tipo){
   if(tipo === "CONSUMO"){
     return [
       { key: "intercompany", label: "Intercompany / Ingreso Mayorista", offset: -7 },
-      { key: "ocas", label: "OCAs / OCIs / Traslados / Etiquetas / LPN", offset: -4 },
+      { key: "ocas", label: "OCIs / Traslados / Etiquetas y Microsite", offset: -4 },
       { key: "lpn", label: "LPN", offset: -4 }
     ];
   }
@@ -1661,8 +1692,8 @@ function computeConsumo(sh, d0){
     bar("oc_canal","OC Canal Final / Precio Final","Producto","#7030A0",a4,a4,"main"),
     bar("intercompany","Intercompany / Ingreso Mayorista","Planificación","#FFFF00",intercompanyDate,intercompanyDate,"top",true),
     bar("partidas","Carga Partidas Arancelarias","COMEX","#00FFFF",a6,a6,"main",true),
-    bar("distribucion","Ingresos Tiendas","Tiendas","#5B9BD5",a7,a7,"main"),
-    bar("ocas","OCAs / OCIs / Traslados / Etiquetas / LPN","Planificación","#C55A11",trasladosDate,trasladosDate,"main"),
+    bar("distribucion","Distribución de Tiendas","Tiendas","#5B9BD5",a7,a7,"main"),
+    bar("ocas","OCIs / Traslados / Etiquetas y Microsite","Planificación","#C55A11",trasladosDate,trasladosDate,"main"),
     bar("lpn","LPN","Planificación","#A9D18E",trasladosDate,trasladosDate,"bottom",true),
     bar("ingreso_cd","Ingreso Embarque al CD","Logística","#385623",cdStart,cdEnd,"main"),
   ];
@@ -1740,20 +1771,66 @@ function setShipmentArrivalStatus(id, newStatus){
   saveShipment(id, sh);
   showToast(newStatus === "YA ARRIBÓ" ? "✅ Embarque marcado como YA ARRIBÓ al CD" : "🚚 Embarque marcado EN TRÁNSITO");
 }
+// Barra del Gantt -> actividades de Microprocesos que la completan.
+// La barra queda ✅ COMPLETA solo cuando TODAS sus actividades están en COMPLETO o N/A,
+// y ⚠️ ATRASADA si vence y alguna sigue pendiente. El nombre debe coincidir
+// (se ignoran tildes, mayúsculas, asteriscos y signos). Puede ser una lista común
+// o una lista por proceso (CONSUMO / DEPCO / CONSOLIDADO_OTN).
+const MICRO_OTN_BLOCK = [
+  "Elaboración Plantilla OTN",
+  "Elaboración Plantilla DISTRIBUCION",
+  "Crear número de OTN",
+  "Revisar que todos los precios FOB de la OTN estén creados",
+  "Enviar número de OTN a COMEX",
+  "Respuesta Comex: Confirma diferencia entre monto OTN y facturas",
+  "Enviar correo a finanzas para aprobación de diferencia(si aplica)",
+  "Aprobación diferencia por finanzas",
+  "Crear números de traslados en SAP",
+  "Enviar números de traslados a CD por correo",
+  "Enviar etiquetas para producto que va a tiendas",
+  "Solicitar plantilla Microsite",
+  "Llena plantilla Microsite",
+  "Cargar plantilla Microsite por DM"
+];
 const GANTT_TO_MICRO_MAPPING = {
   "importacion": ["Instrucciones de importación por producto"],
   "embarque": ["Instrucciones de embarque por comex"],
   "oc_plan": ["Envío OC a producto"],
   "oc_carton": ["Envío OC (LPN) a producto"],
-  "oc_canal": ["Trabajar respuesta OC de Silvi/Pao"],
-  "intercompany": ["*Elaboración archivos Intercomapny", "*Envío correo de archivos Intercompanies", "Trabajar Archivos Intercompany:"],
+  "oc_canal": ["Trabajar respuesta OC de Silvi/Pao", "Trabajar respuesta OC de Silvi:"],
+  // Intercompany: solo cuenta el envío del correo de archivos
+  "intercompany": ["*Envío correo de archivos Intercompanies"],
   "partidas": ["Carga partidas arancelarias"],
   "envio_pedido": ["*Envío del pedido a COMEX", "*Envío de pedido a comex"],
   "distribucion": ["Respuesta de distribución de tiendas"],
-  "ocas": ["Elaboración Plantilla para OCAS-OCIS-DISTRIBUCIÓN", "Elaboración Plantilla OCA"],
+  "ingresos_tiendas": ["*Ingresos TIENDAS con CUADRE OC"],
+  // CONSUMO · OCIs / Traslados / Etiquetas y Microsite
+  "ocas": [
+    "Elaboración Plantilla para OCAS-OCIS-DISTRIBUCIÓN",
+    "Crear números OCI en SAP",
+    "Cuadre precio FOB en SAP de números OCIS",
+    "Enviar números OCIS a COMEX",
+    "Enviar correo a DM quite validacion VERFACTEM de OCIS",
+    "Respuesta comex: \"Los aranceles se calculan correctamente en sap\"",
+    "Crear números de traslados en SAP",
+    "Enviar producto traslado para WC02",
+    "Respuesta producto para traslado WC02",
+    "Enviar números de traslados a CD por correo",
+    "Enviar etiquetas para producto que va a tiendas",
+    "Solicitar plantilla Microsite",
+    "Llena plantilla Microsite",
+    "Cargar plantilla Microsite por DM"
+  ],
   "ocas_ocis_lpn": ["Elaboración Plantilla para OCAS-OCIS (para todo el embarque)"],
-  "otn": ["Enviar número de OTN a COMEX"],
-  "lpn": ["LPN", "Enviar LPN Embarque"]
+  // OTN / Traslados / Etiquetas / Microsite: todo el bloque OTN del proceso
+  "otn": {
+    "DEPCO": ["Elaboración Plantilla para OTN (consolidado)"].concat(MICRO_OTN_BLOCK),
+    "CONSOLIDADO_OTN": ["Elaboración Plantilla para OTN (consolidado 1)"].concat(MICRO_OTN_BLOCK, ["LPN"])
+  },
+  "lpn": ["LPN"],
+  // Ingresos físicos: los marca Logística, nunca se completan desde Microprocesos
+  "ingreso_depco": [],
+  "ingreso_cd": []
 };
 const EMAIL_ROLES_DEF = [
   {
@@ -1832,13 +1909,13 @@ function getUniqueAlertsList(alertas){
   return Array.from(unicasMap.values());
 }
 
-function getAlertsForShipment(sh){
+// refDate (opcional): calcula las alertas "como si hoy fuera" esa fecha.
+// Lo usa la bandeja de correos programados para preparar los envíos de los próximos días.
+function getAlertsForShipment(sh, refDate){
   const alerts = [];
   const acts = computeActivities(sh);
-  const now = new Date();
+  const now = refDate ? new Date(refDate.getTime()) : new Date();
   now.setHours(0,0,0,0);
-  const shMicroItems = microState.items.filter(it=> it.shipmentId === sh.id);
-
   const pushBrandAlert = (a, taskLabel, effectiveBrand) => {
     alerts.push({
       barKey: a.key,
@@ -1860,10 +1937,7 @@ function getAlertsForShipment(sh){
     const endDate = new Date(a.end.getTime());
     endDate.setHours(0,0,0,0);
     if(endDate <= now){
-      const possibleTaskNames = GANTT_TO_MICRO_MAPPING[a.key] || [a.label];
-      const relatedTasks = shMicroItems.filter(t => 
-        possibleTaskNames.some(name => t.act && t.act.toLowerCase().includes(name.toLowerCase()))
-      );
+      const relatedTasks = getRelatedMicroTasks(sh, a.key, a.label);
       relatedTasks.forEach(task => {
         if(task.trackMode === "DUAL" || sh.marca === "ADI_RBK"){
           const adDone = isTaskCompleteForBrand(task, "ADIDAS");
@@ -1895,7 +1969,8 @@ function getAlertsForShipment(sh){
       }
     }
   });
-  return alerts;
+  // Una sola alerta por barra y marca, aunque la barra tenga varias actividades pendientes
+  return getUniqueAlertsList(alerts);
 }
 
 function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
@@ -2003,6 +2078,77 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
 }
 
 let emailSendingActive = false;
+// El envío automático espera a que Firebase entregue destinatarios, bloqueo diario y feriados
+let emailConfigLoaded = false;
+let emailLogLoaded = false;
+let holidaysLoadedForEmail = false;
+
+/* ---------- ENVÍO PROGRAMADO 9:00 (Power Automate) ----------
+   El Calendario deja preparados en Firebase (medeport/email_outbox/AAAA-MM-DD) los correos
+   de los próximos días laborables, ya calculados para cada fecha. Un flujo programado de
+   Power Automate lee a las 9:00 la bandeja del día, marca medeport/email_last_sent con la
+   fecha y envía cada correo, aunque nadie tenga el Calendario abierto.
+   La bandeja se recalcula sola cada vez que alguien abre el Calendario o cambia algo. */
+const EMAIL_RESPALDO_MINUTO = 9 * 60 + 30; // respaldo del navegador: 9:30
+const EMAIL_OUTBOX_DIAS = 7;               // días laborables que se dejan preparados
+let emailOutboxRef = null;
+let emailOutboxTimer = null;
+let emailOutboxCleaned = false;
+const emailOutboxCache = {};
+const emailOutboxInfo = { fecha: "", total: null, actualizado: null };
+
+function scheduleEmailOutboxSync(){
+  if(emailOutboxTimer) clearTimeout(emailOutboxTimer);
+  emailOutboxTimer = setTimeout(syncEmailOutbox, 4000);
+}
+function syncEmailOutbox(){
+  emailOutboxTimer = null;
+  if(!(cloudMode && emailOutboxRef)) return;
+  if(!(shipmentsLoaded && microLoaded && emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail)) return;
+  const ahora = new Date();
+  const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+  const hoyStr = toISO(hoy);
+  const shipments = getShipmentsArray();
+  const updates = {};
+  let laborables = 0;
+  const d = new Date(hoy.getTime());
+  for(let guard = 0; laborables < EMAIL_OUTBOX_DIAS && guard < 60; guard++, d.setDate(d.getDate() + 1)){
+    const dia = new Date(d.getTime());
+    const fecha = toISO(dia);
+    if(isNonWorking(dia)){
+      // Fin de semana o feriado: sin bandeja (si un feriado se agregó después, se borra la que había)
+      if(emailOutboxCache[fecha] !== "null"){ updates[fecha] = null; emailOutboxCache[fecha] = "null"; }
+      continue;
+    }
+    laborables++;
+    if(fecha === hoyStr && emailConfigState.lastAutoSentDate === hoyStr) continue; // hoy ya se envió
+    let alertas = [];
+    shipments.forEach(sh => { alertas = alertas.concat(getAlertsForShipment(sh, dia)); });
+    const correos = construirCorreosPorRol(alertas, dia, false, null);
+    if(fecha === hoyStr){
+      emailOutboxInfo.fecha = fecha;
+      emailOutboxInfo.total = correos.length;
+      emailOutboxInfo.actualizado = ahora;
+    }
+    const firma = JSON.stringify(correos);
+    if(emailOutboxCache[fecha] === firma) continue;
+    emailOutboxCache[fecha] = firma;
+    updates[fecha] = { fecha, total: correos.length, correos: correos.length ? correos : null, actualizado: ahora.toISOString() };
+  }
+  if(Object.keys(updates).length){
+    emailOutboxRef.update(updates).catch(err => console.warn("No se pudo actualizar la bandeja de correos:", err));
+  }
+  if(!emailOutboxCleaned){
+    // Limpieza: borra bandejas de hace más de 30 días
+    emailOutboxCleaned = true;
+    const limite = new Date(hoy.getTime()); limite.setDate(limite.getDate() - 30);
+    emailOutboxRef.orderByKey().endAt(toISO(limite)).once("value")
+      .then(snap => { const del = {}; snap.forEach(c => { del[c.key] = null; }); if(Object.keys(del).length) return emailOutboxRef.update(del); })
+      .catch(()=>{});
+  }
+  const statusView = document.getElementById("view-alertas_config");
+  if(statusView && statusView.classList.contains("active")) renderEmailConfigView();
+}
 
 function enviarAlertaPorPowerAutomate(alertas, options) {
   const opts = options || {};
@@ -2018,28 +2164,58 @@ function enviarAlertaPorPowerAutomate(alertas, options) {
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
   const hoyStr = toISO(hoy);
 
-  // Validación automática: solo días laborables (no fin de semana ni feriado) y a partir de las 9:00 AM
+  // Envío automático DE RESPALDO desde el navegador. El envío principal lo hace Power Automate
+  // a las 9:00 leyendo la bandeja de Firebase (ver syncEmailOutbox). El navegador solo envía si
+  // a las 9:30 todavía nadie marcó el día como enviado (flujo apagado, falló o no había bandeja).
   if (!isManual) {
     if (isNonWorking(hoy)) return;
-    if (ahora.getHours() < 9) return;
+    if (ahora.getHours() * 60 + ahora.getMinutes() < EMAIL_RESPALDO_MINUTO) return;
+    // Esperar a que lleguen de Firebase los destinatarios, el bloqueo diario y los feriados.
+    // Antes se enviaba con la configuración por defecto (COMEX, Tiendas y Logística vacíos
+    // => no se les enviaba) y sin saber si otro usuario ya había enviado (=> correos duplicados).
+    if (cloudMode && !(emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail)) return;
     const lastSent = emailConfigState.lastAutoSentDate || localStorage.getItem("ultimo_correo_alerta") || "";
     if (lastSent === hoyStr) return;
     if (emailSendingActive) return;
     emailSendingActive = true;
-    localStorage.setItem("ultimo_correo_alerta", hoyStr);
-    if(cloudMode && emailLogRef){
-      emailLogRef.transaction(current => (current === hoyStr ? undefined : hoyStr));
+    const marcarEnviadoHoy = () => {
+      emailConfigState.lastAutoSentDate = hoyStr;
+      localStorage.setItem("ultimo_correo_alerta", hoyStr);
+    };
+    if (cloudMode && emailLogRef) {
+      // Bloqueo compartido: solo el navegador que logra marcar el día en Firebase envía.
+      // Si otro usuario (u otra pestaña, o el Tracking) ya lo marcó, este no envía nada.
+      emailLogRef.transaction(current => (current === hoyStr ? undefined : hoyStr), null, false)
+        .then(res => {
+          marcarEnviadoHoy();
+          if (res && res.committed) {
+            enviarCorreosAlerta(alertas, opts, hoy, hoyStr);
+          } else {
+            emailSendingActive = false;
+            renderEmailConfigView();
+          }
+        })
+        .catch(err => {
+          emailSendingActive = false;
+          console.warn("No se pudo reservar el envío diario:", err);
+        });
+    } else {
+      marcarEnviadoHoy();
+      enviarCorreosAlerta(alertas, opts, hoy, hoyStr);
     }
+    return;
   }
+  enviarCorreosAlerta(alertas, opts, hoy, hoyStr);
+}
 
+// Arma un correo por área (destinatario, cc, asunto, mensaje HTML) con las alertas dadas.
+// Lo usan el envío manual, el respaldo del navegador y la bandeja programada de Power Automate.
+function construirCorreosPorRol(alertas, hoy, isManual, targetRoleKey) {
   const alertasUnicas = getUniqueAlertsList(alertas);
-  const webhookUrl = "https://defaulta25466cf9db04555b90b3b29d4097f.f2.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/03/workflows/972706deaf094014901d4df67cafddf9/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=Bftl1Cy-S_cvpjyC2b1KdS6dnNWVsWQgHUCZo3cayB8";
-
   const rolesAProcesar = targetRoleKey
     ? EMAIL_ROLES_DEF.filter(r => r.key === targetRoleKey)
     : EMAIL_ROLES_DEF;
-
-  const promesas = [];
+  const correos = [];
   rolesAProcesar.forEach(grupo => {
     const dest = (emailConfigState.destinatarios[grupo.key] || "").trim();
     const ccDest = (emailConfigState.cc[grupo.key] || "").trim();
@@ -2051,29 +2227,43 @@ function enviarAlertaPorPowerAutomate(alertas, options) {
       }
       return;
     }
-
     const { html, totalAtrasadas, totalHoy } = construirHtmlCorreo(alertasRol, hoy, grupo.rol, grupo.subtitulo);
     const prefijoAsunto = isManual ? "🔔 Recordatorio" : "⚠️ Alertas";
-    const payload = {
+    correos.push({
+      area: grupo.key,
       destinatario: dest,
       cc: ccDest,
       asunto: `${prefijoAsunto} Embarques [${grupo.rol}] (${totalAtrasadas} atrasadas · ${totalHoy} hoy)`,
       mensaje: html
-    };
-
-    promesas.push(
-      fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      })
-    );
+    });
   });
+  return correos;
+}
+
+function enviarCorreosAlerta(alertas, opts, hoy, hoyStr) {
+  const isManual = !!opts.manual;
+  const targetRoleKey = opts.roleKey || null;
+
+  const webhookUrl = "https://defaulta25466cf9db04555b90b3b29d4097f.f2.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/03/workflows/972706deaf094014901d4df67cafddf9/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=Bftl1Cy-S_cvpjyC2b1KdS6dnNWVsWQgHUCZo3cayB8";
+
+  const promesas = construirCorreosPorRol(alertas, hoy, isManual, targetRoleKey).map(c =>
+    fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ destinatario: c.destinatario, cc: c.cc, asunto: c.asunto, mensaje: c.mensaje })
+    })
+  );
 
   if (promesas.length > 0) {
     Promise.all(promesas)
-      .then(() => {
+      .then((resps) => {
         emailSendingActive = false;
+        const fallidas = (resps || []).filter(r => r && !r.ok);
+        if (fallidas.length) {
+          console.error("Power Automate rechazó envíos:", fallidas.map(r => r.status));
+          showToast(`❌ Power Automate rechazó ${fallidas.length} de ${promesas.length} correo(s)`, "error");
+          return;
+        }
         if (!isManual) {
           emailConfigState.lastAutoSentDate = hoyStr;
           renderEmailConfigView();
@@ -2104,14 +2294,17 @@ function renderEmailConfigView(forceSyncInputs){
   const lastSent = emailConfigState.lastAutoSentDate || localStorage.getItem("ultimo_correo_alerta") || "";
 
   if(statusEl){
+    const bandeja = (emailOutboxInfo.fecha === hoyStr && emailOutboxInfo.total !== null)
+      ? ` · Bandeja de hoy lista en Firebase: <b>${emailOutboxInfo.total}</b> correo(s) (actualizada ${String(emailOutboxInfo.actualizado.getHours()).padStart(2,"0")}:${String(emailOutboxInfo.actualizado.getMinutes()).padStart(2,"0")}).`
+      : "";
     if(isNonWorking(hoy)){
-      statusEl.innerHTML = `📅 Hoy (${fmtDMY(hoy)}) es <b>día no laborable</b> (fin de semana o feriado). El envío automático de las 9:00 AM está pausado.`;
+      statusEl.innerHTML = `📅 Hoy (${fmtDMY(hoy)}) es <b>día no laborable</b> (fin de semana o feriado). No hay envío programado.`;
     } else if(lastSent === hoyStr){
       statusEl.innerHTML = `✅ El envío automático de hoy (<b>${fmtDMY(hoy)}</b>) ya se realizó. Puedes usar los botones de envío manual para enviar recordatorios adicionales.`;
-    } else if(ahora.getHours() < 9){
-      statusEl.innerHTML = `⏰ Programado para enviarse automáticamente hoy (<b>${fmtDMY(hoy)}</b>) a partir de las <b>9:00 AM</b>.`;
+    } else if(ahora.getHours() * 60 + ahora.getMinutes() < EMAIL_RESPALDO_MINUTO){
+      statusEl.innerHTML = `⏰ Power Automate enviará hoy (<b>${fmtDMY(hoy)}</b>) a las <b>9:00 AM</b>, aunque nadie tenga el Calendario abierto${bandeja}`;
     } else {
-      statusEl.innerHTML = `🟡 Pendiente de disparo automático de las 9:00 AM para hoy (<b>${fmtDMY(hoy)}</b>).`;
+      statusEl.innerHTML = `🟡 Power Automate no marcó el envío de hoy (<b>${fmtDMY(hoy)}</b>). Respaldo: el primer navegador abierto después de las 9:30 lo enviará.${bandeja}`;
     }
   }
 
@@ -2249,6 +2442,7 @@ function checkAllAlerts(){
     allAlerts = allAlerts.concat(shAlerts);
   });
   renderAlertsUI(allAlerts);
+  scheduleEmailOutboxSync();
   if (allAlerts.length > 0 && (!cloudMode || (shipmentsLoaded && microLoaded))) {
     enviarAlertaPorPowerAutomate(allAlerts);
   }
@@ -2359,13 +2553,14 @@ function renderShipmentGantt(sh, brandContext){
       const startIdx = Math.round((a.start - minDate)/86400000)+1;
       const endIdx = Math.round((a.end - minDate)/86400000)+2;
       const hasAlert = shAlerts.some(alt=> alt.barKey === a.key);
-      cells += `<div class="act-bar ${a.textDark?'dark-text':''} ${a.bordered?'bordered':''} ${a.isCustom?'is-custom':''} ${hasAlert?'has-alert':''} ${a.slaRisk?'sla-risk':''}" 
+      const isDone = !hasAlert && isBarTaskCompletedInMicro(sh, a.key, a.label, null);
+      cells += `<div class="act-bar ${a.textDark?'dark-text':''} ${a.bordered?'bordered':''} ${a.isCustom?'is-custom':''} ${hasAlert?'has-alert':''} ${isDone?'is-done':''} ${a.slaRisk?'sla-risk':''}"
                      draggable="true" 
                      data-shipment-id="${sh.id}" 
                      data-bar-key="${a.key}" 
                      data-duration="${Math.round((a.end - a.start)/86400000)}" 
                      style="grid-column:${startIdx}/${endIdx}; grid-row:${a.lane}; background:${a.color};" 
-                     title="${a.label} (${a.responsable}) — ${fmtDMY(a.start)}${a.isCustom ? ' [Ajustada manualmente]' : ''}${hasAlert ? ' ⚠️ [ALERTA: Tarea incompleta en Microprocesos]' : ''}&#10;Arrastra a otro día para moverla">${hasAlert ? '⚠️ ' : ''}${escapeHtml(a.label)}</div>`;
+                     title="${a.label} (${a.responsable}) — ${fmtDMY(a.start)}${a.isCustom ? ' [Ajustada manualmente]' : ''}${hasAlert ? ' ⚠️ [ALERTA: Tarea incompleta en Microprocesos]' : ''}${isDone ? ' ✅ [Completo en Microprocesos]' : ''}&#10;Arrastra a otro día para moverla">${hasAlert ? '⚠️ ' : ''}${isDone ? '✅ ' : ''}${escapeHtml(a.label)}</div>`;
     });
     return `<div class="gantt-grid" style="grid-template-columns:${templateCols}; grid-template-rows: repeat(${maxLanes}, minmax(28px, auto)); row-gap: 4px; margin-bottom:6px;">${cells}</div>`;
   }
@@ -2377,10 +2572,11 @@ function renderShipmentGantt(sh, brandContext){
   const sortedActs = [...acts].sort((a,b)=>a.start-b.start);
   let legendRows = sortedActs.map(a=>{
     const hasAlert = shAlerts.some(alt=> alt.barKey === a.key);
+    const isDone = !hasAlert && isBarTaskCompletedInMicro(sh, a.key, a.label, null);
     return `
     <tr>
       <td><span class="sw" style="background:${a.color};"></span></td>
-      <td>${escapeHtml(a.label)}${a.isCustom ? ' <span style="font-size:10px;color:var(--accent);font-weight:700;">(Manual)</span>' : ''}${a.slaRisk ? ` <span style="font-size:10px;color:#b74b00;font-weight:700;">⏱️ Fuera de ventana CD (-${a.slaDeficitDays}d)</span>` : ''}${hasAlert && !a.slaRisk ? ' <span style="font-size:10px;color:var(--danger);font-weight:700;">⚠️ Incompleto</span>' : ''}</td>
+      <td>${escapeHtml(a.label)}${a.isCustom ? ' <span style="font-size:10px;color:var(--accent);font-weight:700;">(Manual)</span>' : ''}${a.slaRisk ? ` <span style="font-size:10px;color:#b74b00;font-weight:700;">⏱️ Fuera de ventana CD (-${a.slaDeficitDays}d)</span>` : ''}${hasAlert && !a.slaRisk ? ' <span style="font-size:10px;color:var(--danger);font-weight:700;">⚠️ Incompleto</span>' : ''}${isDone ? ' <span style="font-size:10px;color:#2e7d32;font-weight:700;">✅ Completo</span>' : ''}</td>
       <td>${RESPONSABLE_HORA}</td>
       <td>${a.responsable}</td>
       <td>${fmtDMY(a.start)}${a.start.getTime()!==a.end.getTime()?' — '+fmtDMY(a.end):''}</td>
@@ -3243,7 +3439,7 @@ document.getElementById("btnPrint").addEventListener("click", ()=> window.print(
    MICROPROCESOS (CON COLORES DINÁMICOS Y AUTO-FECHA)
 ========================================================= */
 const TASK_TEMPLATES = {
-  "CONSUMO": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Instrucciones de embarque por comex"}, {"ord": 3, "act": "Cruce de PTS completos"}, {"ord": 4, "act": "Carga partidas arancelarias"}, {"ord": 5, "act": "Envío plantilla de Catalogación"}, {"ord": 6, "act": "Carga plantilla Catalogación"}, {"ord": 7, "act": "Enviar Solicitud plantilla código EAN"}, {"ord": 8, "act": "Enviar Plantilla ean completa a DM"}, {"ord": 9, "act": "Plantilla EAN cargada"}, {"ord": 10, "act": "Enviar Solicitud plantilla precio FOB"}, {"ord": 11, "act": "Enviar Plantilla Precio FOB a DM"}, {"ord": 12, "act": "Plantilla precio FOB cargada"}, {"ord": 13, "act": "Envío OC a producto"}, {"ord": 14, "act": "CARGA EOT"}, {"ord": 15, "act": "Trabajar respuesta OC de Silvi/Pao"}, {"ord": 16, "act": "*Ingresos TIENDAS"}, {"ord": 17, "act": "*Ingresos MAYORISTA"}, {"ord": 18, "act": "*Elaboración archivos Intercomapny"}, {"ord": 19, "act": "*Envío correo de archivos Intercompanies"}, {"ord": 20, "act": "*Carga precio PVP"}, {"ord": 21, "act": "*Carga precio Intercompany"}, {"ord": 22, "act": "*Carga precio Mayor"}, {"ord": 23, "act": "*Carga precio MKT"}, {"ord": 24, "act": "*Carga precio WEB ADIDAS"}, {"ord": 25, "act": "Número de traslado a DEPSI"}, {"ord": 26, "act": "Respuesta de distribución de tiendas"}, {"ord": 27, "act": "Elaboración Plantilla para OCAS-OCIS-DISTRIBUCIÓN"}, {"ord": 28, "act": "Elaboración Plantilla OCA"}, {"ord": 29, "act": "Crear números OCI en SAP"}, {"ord": 30, "act": "Cuadre precio FOB en SAP de números OCIS"}, {"ord": 31, "act": "Enviar números OCIS a COMEX"}, {"ord": 32, "act": "Enviar correo a DM quite validacion VERFACTEM de OCIS"}, {"ord": 33, "act": "Respuesta comex: \"Los aranceles se calculan correctamente en sap\""}, {"ord": 34, "act": "Crear números de traslados en SAP"}, {"ord": 35, "act": "Enviar producto traslado para WC02"}, {"ord": 36, "act": "Respuesta producto para traslado WC02"}, {"ord": 37, "act": "Enviar números de traslados a CD por correo"}, {"ord": 38, "act": "Enviar etiquetas para producto que va a tiendas"}, {"ord": 39, "act": "Solicitar plantilla Microsite"}, {"ord": 40, "act": "Llena plantilla Microsite"}, {"ord": 41, "act": "Cargar plantilla Microsite por DM"}, {"ord": 42, "act": "LPN"}],
+  "CONSUMO": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Instrucciones de embarque por comex"}, {"ord": 3, "act": "Cruce de PTS completos"}, {"ord": 4, "act": "Carga partidas arancelarias"}, {"ord": 5, "act": "Envío plantilla de Catalogación"}, {"ord": 6, "act": "Carga plantilla Catalogación"}, {"ord": 7, "act": "Enviar Solicitud plantilla código EAN"}, {"ord": 8, "act": "Enviar Plantilla ean completa a DM"}, {"ord": 9, "act": "Plantilla EAN cargada"}, {"ord": 10, "act": "Enviar Solicitud plantilla precio FOB"}, {"ord": 11, "act": "Enviar Plantilla Precio FOB a DM"}, {"ord": 12, "act": "Plantilla precio FOB cargada"}, {"ord": 13, "act": "Envío OC a producto"}, {"ord": 14, "act": "CARGA EOT"}, {"ord": 15, "act": "Trabajar respuesta OC de Silvi/Pao"}, {"ord": 16, "act": "*Ingresos TIENDAS"}, {"ord": 17, "act": "*Ingresos MAYORISTA"}, {"ord": 18, "act": "*Elaboración archivos Intercomapny"}, {"ord": 19, "act": "*Envío correo de archivos Intercompanies"}, {"ord": 20, "act": "*Carga precio PVP"}, {"ord": 21, "act": "*Carga precio Intercompany"}, {"ord": 22, "act": "*Carga precio Mayor"}, {"ord": 23, "act": "*Carga precio MKT"}, {"ord": 24, "act": "*Carga precio WEB ADIDAS"}, {"ord": 26, "act": "Respuesta de distribución de tiendas"}, {"ord": 27, "act": "Elaboración Plantilla para OCAS-OCIS-DISTRIBUCIÓN"}, {"ord": 28, "act": "Elaboración Plantilla OCA"}, {"ord": 29, "act": "Crear números OCI en SAP"}, {"ord": 30, "act": "Cuadre precio FOB en SAP de números OCIS"}, {"ord": 31, "act": "Enviar números OCIS a COMEX"}, {"ord": 32, "act": "Enviar correo a DM quite validacion VERFACTEM de OCIS"}, {"ord": 33, "act": "Respuesta comex: \"Los aranceles se calculan correctamente en sap\""}, {"ord": 34, "act": "Crear números de traslados en SAP"}, {"ord": 35, "act": "Enviar producto traslado para WC02"}, {"ord": 36, "act": "Respuesta producto para traslado WC02"}, {"ord": 37, "act": "Enviar números de traslados a CD por correo"}, {"ord": 38, "act": "Enviar etiquetas para producto que va a tiendas"}, {"ord": 39, "act": "Solicitar plantilla Microsite"}, {"ord": 40, "act": "Llena plantilla Microsite"}, {"ord": 41, "act": "Cargar plantilla Microsite por DM"}, {"ord": 42, "act": "LPN"}],
   "DEPCO": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Instrucciones de embarque por comex"}, {"ord": 3, "act": "Cruce de PTS completos para creación de OC"}, {"ord": 4, "act": "Carga partidas arancelarias"}, {"ord": 5, "act": "Envío plantilla de Catalogación"}, {"ord": 6, "act": "Carga plantilla Catalogación"}, {"ord": 7, "act": "Enviar Solicitud plantilla código EAN"}, {"ord": 8, "act": "Enviar Plantilla ean completa a DM"}, {"ord": 9, "act": "Plantilla EAN cargada"}, {"ord": 10, "act": "Enviar Solicitud plantilla precio FOB"}, {"ord": 11, "act": "Enviar Plantilla Precio FOB a DM"}, {"ord": 12, "act": "Plantilla precio FOB cargada"}, {"ord": 13, "act": "Envío OC (LPN) a producto"}, {"ord": 14, "act": "Subir a EOT"}, {"ord": 15, "act": "Trabajar respuesta OC de Silvi:"}, {"ord": 16, "act": "*Envío del pedido a COMEX"}, {"ord": 17, "act": "*Ingresos TIENDAS con CUADRE OC"}, {"ord": 18, "act": "*Ingresos MAYORISTA"}, {"ord": 19, "act": "*Elaboración archivos Intercomapny"}, {"ord": 20, "act": "*Envío correo de archivos Intercompanies"}, {"ord": 21, "act": "*Carga precio PVP"}, {"ord": 22, "act": "*Carga precio Intercompany"}, {"ord": 23, "act": "*Carga precio Mayor"}, {"ord": 24, "act": "*Carga precio MARKETING"}, {"ord": 25, "act": "Respuesta de distribución de tiendas"}, {"ord": 26, "act": "Elaboración Plantilla para OCAS-OCIS (para todo el embarque)"}, {"ord": 27, "act": "Elaboración Plantilla OCA"}, {"ord": 28, "act": "Crear y liberar OCA"}, {"ord": 29, "act": "Elaboración Plantilla OCI"}, {"ord": 30, "act": "Crear números OCI en SAP"}, {"ord": 31, "act": "Cuadre precio FOB en SAP de números OCIS"}, {"ord": 32, "act": "Enviar números OCIS a COMEX"}, {"ord": 33, "act": "Respuesta comex: \"Se encuentra cargado en SAP los embarques\""}, {"ord": 34, "act": "Enviar LPN Embarque"}, {"ord": 35, "act": "Elaboración Plantilla para OTN (consolidado)"}, {"ord": 36, "act": "Elaboración Plantilla OTN"}, {"ord": 37, "act": "Elaboración Plantilla DISTRIBUCION"}, {"ord": 38, "act": "Crear número de OTN"}, {"ord": 39, "act": "Revisar que todos los precios FOB de la OTN estén creados"}, {"ord": 40, "act": "Enviar número de OTN a COMEX"}, {"ord": 41, "act": "Respuesta Comex: Confirma diferencia entre monto OTN y facturas"}, {"ord": 42, "act": "Enviar correo a finanzas para aprobación de diferencia(si aplica)"}, {"ord": 43, "act": "Aprobación diferencia por finanzas"}, {"ord": 44, "act": "Crear números de traslados en SAP"}, {"ord": 45, "act": "Enviar números de traslados a CD por correo"}, {"ord": 46, "act": "Enviar etiquetas para producto que va a tiendas"}, {"ord": 47, "act": "Solicitar plantilla Microsite"}, {"ord": 48, "act": "Llena plantilla Microsite"}, {"ord": 49, "act": "Cargar plantilla Microsite por DM"}, {"ord": 50, "act": "LPN Consolidado"}],
   "CONSOLIDADO_OTN": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Trabajar respuesta OC de Silvi:"}, {"ord": 3, "act": "*Envío de pedido a comex"}, {"ord": 4, "act": "*Ingresos TIENDAS con CUADRE OC"}, {"ord": 5, "act": "*Ingresos MAYORISTA"}, {"ord": 6, "act": "*Elaboración archivos Intercomapny"}, {"ord": 7, "act": "*Envío correo de archivos Intercompanies"}, {"ord": 8, "act": "*Carga precio PVP"}, {"ord": 9, "act": "*Carga precio Intercompany"}, {"ord": 10, "act": "*Carga precio Mayor"}, {"ord": 11, "act": "*Carga precio MKT"}, {"ord": 12, "act": "Respuesta de distribución de tiendas"}, {"ord": 13, "act": "Elaboración Plantilla para OTN (consolidado 1)"}, {"ord": 14, "act": "Elaboración Plantilla OTN"}, {"ord": 15, "act": "Elaboración Plantilla DISTRIBUCION"}, {"ord": 16, "act": "Crear número de OTN"}, {"ord": 17, "act": "Revisar que todos los precios FOB de la OTN estén creados"}, {"ord": 18, "act": "Enviar número de OTN a COMEX"}, {"ord": 19, "act": "Respuesta Comex: Confirma diferencia entre monto OTN y facturas"}, {"ord": 20, "act": "Enviar correo a finanzas para aprobación de diferencia(si aplica)"}, {"ord": 21, "act": "Aprobación diferencia por finanzas"}, {"ord": 22, "act": "Crear números de traslados en SAP"}, {"ord": 23, "act": "Enviar números de traslados a CD por correo"}, {"ord": 24, "act": "Enviar etiquetas para producto que va a tiendas"}, {"ord": 25, "act": "Solicitar plantilla Microsite"}, {"ord": 26, "act": "Llena plantilla Microsite"}, {"ord": 27, "act": "Cargar plantilla Microsite por DM"}, {"ord": 28, "act": "LPN"}],
   "INTERCOMPANY": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Trabajar Archivos Intercompany:"}, {"ord": 3, "act": "*Carga precio PVP"}, {"ord": 4, "act": "*Carga precio Intercompany"}, {"ord": 5, "act": "Elaboración Plantilla para OTN (consolidado 1)"}, {"ord": 6, "act": "Solicitar plantilla Microsite"}, {"ord": 7, "act": "Llena plantilla Microsite"}, {"ord": 8, "act": "Cargar plantilla Microsite por DM"}, {"ord": 9, "act": "Catalogar"}]
@@ -3325,6 +3521,54 @@ function ensureTasksForAllShipments(){
     saveLocalBackup();
     microCreateIfMissing(created);
   }
+  repairTemplateTrackModes();
+  removeRetiredConsumoTasks();
+}
+// "Número de traslado a DEPSI" ya no se hace en CONSUMO: se quitó de la plantilla.
+// En embarques existentes se borra solo si nadie la tocó (sin estado, fecha ni observación);
+// si ya tenía algo registrado se conserva como historial.
+function removeRetiredConsumoTasks(){
+  const retired = normActName("Número de traslado a DEPSI");
+  const ids = [];
+  microState.items.forEach(it=>{
+    if(!it || !it.id || String(it.id).indexOf("t_") !== 0 || !it.shipmentId) return;
+    const sh = state.shipmentsMap[it.shipmentId];
+    if(!sh || sh.tipo !== "CONSUMO") return;
+    if(normActName(it.act) !== retired) return;
+    const touched = ["status","fecha","obs","adidas_status","adidas_fecha","adidas_obs","reebok_status","reebok_fecha","reebok_obs"]
+      .some(f => it[f] !== undefined && it[f] !== null && it[f] !== "");
+    if(!touched) ids.push(it.id);
+  });
+  if(!ids.length) return;
+  microState.items = microState.items.filter(it => !ids.includes(it.id));
+  microDeleteItems(ids);
+}
+// Repara tareas de plantilla que quedaron como "SINGLE" por editarlas con ✏️ (error anterior).
+// Les devuelve su seguimiento por marca; si el estado general ya estaba en COMPLETO / N/A
+// y el de la marca vacío, lo copia para no perder lo marcado.
+function repairTemplateTrackModes(){
+  const fixes = {};
+  microState.items.forEach(it=>{
+    if(!it || !it.id || String(it.id).indexOf("t_") !== 0 || !it.shipmentId) return;
+    const sh = state.shipmentsMap[it.shipmentId];
+    if(!sh) return;
+    const expected = trackModeFor(sh.tipo, sh.marca);
+    if(expected === "SINGLE" || it.trackMode !== "SINGLE") return;
+    it.trackMode = expected;
+    fixes[it.id + "/trackMode"] = expected;
+    const brands = expected === "DUAL" ? ["adidas","reebok"] : [expected === "REEBOK_ONLY" ? "reebok" : "adidas"];
+    brands.forEach(b=>{
+      if(!it[b + "_status"] && (it.status === "COMPLETO" || it.status === "N/A")){
+        it[b + "_status"] = it.status;
+        fixes[it.id + "/" + b + "_status"] = it.status;
+        if(!it[b + "_fecha"] && it.fecha){
+          it[b + "_fecha"] = it.fecha;
+          fixes[it.id + "/" + b + "_fecha"] = it.fecha;
+        }
+      }
+    });
+  });
+  if(Object.keys(fixes).length) microPersist(fixes);
 }
 function normStatus(v){
   if(v === "COMPLETO" || v === "N/A") return v;
@@ -3619,6 +3863,13 @@ document.getElementById("btnMicroSave").addEventListener("click", ()=>{
   if(microState.editingId){
     const idx = microState.items.findIndex(it=>it.id===microState.editingId);
     if(idx>-1){
+      // Al editar se conservan el tipo de seguimiento (ADIDAS_ONLY / REEBOK_ONLY / DUAL / SINGLE),
+      // el proceso y el embarque originales de la tarea. Antes se forzaba "SINGLE" y la tarea
+      // quedaba pendiente para siempre aunque se marcara COMPLETO por marca.
+      const prev = microState.items[idx];
+      if(prev.trackMode) data.trackMode = prev.trackMode;
+      if(prev.proc) data.proc = prev.proc;
+      if(prev.shipmentId !== undefined) data.shipmentId = prev.shipmentId;
       saved = {id: microState.editingId, ...data};
       microState.items[idx] = {...microState.items[idx], ...saved};
       saved = microState.items[idx];

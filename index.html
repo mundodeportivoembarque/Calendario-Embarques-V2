@@ -736,6 +736,8 @@ body.hide-global-tools #btnImport {
             <option value="YA ARRIBÓ">✅ YA ARRIBÓ</option>
           </select>
         </div>
+        <button class="btn" id="btnNewIc" style="background:#4b3869;color:#fff;">🔄 + Nueva Intercompany</button>
+        <button class="btn danger" id="btnDeleteIc" style="display:none;">🗑️ Eliminar intercompany</button>
         <button class="btn" id="btnAddMicro" style="background:var(--navy);color:#fff;">+ Agregar Actividad</button>
       </div>
     </div>
@@ -814,6 +816,29 @@ body.hide-global-tools #btnImport {
     <div class="modal-actions">
       <button class="btn" id="btnMicroCancel" style="background:#eee;">Cancelar</button>
       <button class="btn" id="btnMicroSave" style="background:var(--navy);color:#fff;">💾 Guardar</button>
+    </div>
+  </div>
+</div>
+<!-- ============ MODAL: NUEVA INTERCOMPANY ============ -->
+<div class="modal-overlay" id="icModal">
+  <div class="modal-box">
+    <h3>🔄 Nueva Intercompany</h3>
+    <p class="muted" style="margin:0 0 10px 0;font-size:12px;">Se crea el checklist <b>Trabajar Archivos Intercompany</b> con todas sus tareas en PENDIENTE. No tiene Gantt: queda como alerta solo para <b>Planificación</b> hasta que todas las tareas estén completas.</p>
+    <div class="modal-grid">
+      <div class="field full"><label>Nombre</label><input type="text" id="ic_nombre" list="icNombreList" placeholder="Ej. 1ERA INTERCOMPANY"></div>
+      <datalist id="icNombreList">
+        <option value="1ERA INTERCOMPANY"></option><option value="2DA INTERCOMPANY"></option><option value="3ERA INTERCOMPANY"></option>
+        <option value="4TA INTERCOMPANY"></option><option value="5TA INTERCOMPANY"></option>
+      </datalist>
+      <div class="field"><label>Mes</label><select id="ic_mes"></select></div>
+      <div class="field"><label>Año</label><input type="number" step="1" id="ic_anio"></div>
+      <div class="field"><label>Marca</label>
+        <select id="ic_marca"><option value="ADIDAS">ADIDAS</option><option value="REEBOK">REEBOK</option></select>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnIcCancel" style="background:#eee;">Cancelar</button>
+      <button class="btn" id="btnIcSave" style="background:#4b3869;color:#fff;">💾 Crear</button>
     </div>
   </div>
 </div>
@@ -1258,6 +1283,7 @@ let db = null;
 let shipmentsRef = null;
 let holidaysRef = null;
 let microRef = null;
+let icRef = null;
 let resumenRef = null;
 let arribosManualRef = null;
 let emailConfigRef = null;
@@ -1278,6 +1304,7 @@ function saveLocalBackup(){
       shipmentsMap: state.shipmentsMap,
       holidays: state.holidays,
       microItems: microState.items,
+      intercompanies: icState.map,
       resumenMonths: resumenState.months,
       arribosManual: arribosManualState,
       emailDestinatarios: emailConfigState.destinatarios,
@@ -1297,6 +1324,7 @@ function loadLocalBackup(){
     if(payload.shipmentsMap) state.shipmentsMap = payload.shipmentsMap;
     if(payload.holidays) state.holidays = payload.holidays;
     if(payload.microItems) microState.items = payload.microItems;
+    if(payload.intercompanies) icState.map = payload.intercompanies;
     if(payload.resumenMonths) Object.assign(resumenState.months, payload.resumenMonths);
     if(payload.arribosManual) Object.assign(arribosManualState, payload.arribosManual);
     if(payload.emailDestinatarios) Object.assign(emailConfigState.destinatarios, payload.emailDestinatarios);
@@ -1320,7 +1348,23 @@ function initFirebase(){
     emailConfigRef = db.ref(FIREBASE_PATH + "/email_config");
     emailLogRef = db.ref(FIREBASE_PATH + "/email_last_sent");
     emailOutboxRef = db.ref(FIREBASE_PATH + "/email_outbox");
+    icRef = db.ref(FIREBASE_PATH + "/intercompanies");
     connectedRef = db.ref(".info/connected");
+    icRef.on("value", (snap)=>{
+      const val = snap.val();
+      icState.map = (val && typeof val === "object") ? val : {};
+      icLoaded = true;
+      saveLocalBackup();
+      ensureIntercompanyTasks();
+      const ae = document.activeElement;
+      const typing = ae && ae.closest && ae.closest("#microTbody") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+      renderMicroShipmentOptions();
+      if(!typing) renderMicroprocesos();
+      checkAllAlerts();
+    }, (err)=>{
+      console.warn("Error leyendo intercompanies de Firebase:", err);
+      icLoaded = true;
+    });
     emailConfigRef.on("value", (snap)=>{
       emailConfigLoaded = true;
       const val = snap.val();
@@ -1389,6 +1433,7 @@ function initFirebase(){
       }
       microLoaded = true;
       ensureTasksForAllShipments();
+      ensureIntercompanyTasks();
       saveLocalBackup();
       const ae = document.activeElement;
       const typing = ae && ae.closest && ae.closest("#microTbody") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
@@ -1977,12 +2022,14 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
   const grupos = {};
   let totalAtrasadas = 0;
   let totalHoy = 0;
+  let totalIc = 0;
 
   listaAlertas.forEach(a => {
     const fechaLimite = new Date(a.dueDate);
     fechaLimite.setHours(0, 0, 0, 0);
     const esAtrasada = fechaLimite < hoy;
-    if (esAtrasada) totalAtrasadas++;
+    if (a.esIntercompany) totalIc++;
+    else if (esAtrasada) totalAtrasadas++;
     else totalHoy++;
 
     const grpKey = `${a.shipmentId}||${a.marca}`;
@@ -1990,6 +2037,7 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
       grupos[grpKey] = {
         nombre: a.shipmentName,
         marca: marcaLabel(a.marca),
+        esIntercompany: !!a.esIntercompany,
         items: []
       };
     }
@@ -1997,6 +2045,7 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
       actividad: a.activityLabel,
       responsable: a.responsable || "Planificación",
       fecha: fmtDMY(a.dueDate),
+      esIntercompany: !!a.esIntercompany,
       esAtrasada,
       slaRisk: !!a.slaRisk,
       slaDeficitDays: a.slaDeficitDays || 0,
@@ -2010,8 +2059,10 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
     let filasHtml = "";
 
     g.items.forEach(it => {
-      const estadoBadge = it.slaRisk
-        ? `<span style="background:#fff4e5;color:#873800;border:1px solid #ffd591;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:11px;">⏱️ FUERA DE TIEMPO CD · HOY (${it.fecha})</span>`
+      const estadoBadge = it.esIntercompany
+        ? `<span style="background:#ece6f5;color:#4b3869;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:11px;">🔄 PENDIENTE desde ${it.fecha}</span>`
+        : it.slaRisk
+        ?`<span style="background:#fff4e5;color:#873800;border:1px solid #ffd591;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:11px;">⏱️ FUERA DE TIEMPO CD · HOY (${it.fecha})</span>`
         : (it.esAtrasada
           ? `<span style="background:#fde3e3;color:#a81c1c;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:11px;">🚨 ATRASADA (${it.fecha})</span>`
           : `<span style="background:#fff3cd;color:#856404;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:11px;">📌 VENCE HOY (${it.fecha})</span>`);
@@ -2035,7 +2086,7 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
       <div style="margin-bottom:16px;border:1px solid #dce2ec;border-radius:8px;overflow:hidden;background:#ffffff;">
         <div style="background:#f6f8fc;padding:10px 14px;border-bottom:2px solid #e1e5ee;font-family:'Segoe UI',Arial,sans-serif;">
           <span style="background:${badgeColor};color:#ffffff;padding:3px 8px;border-radius:4px;font-size:11px;font-weight:bold;margin-right:8px;">${escapeHtml(g.marca)}</span>
-          <strong style="color:#1B2A4A;font-size:14px;">EMBARQUE: ${escapeHtml(g.nombre)}</strong>
+          <strong style="color:#1B2A4A;font-size:14px;">${g.esIntercompany ? "INTERCOMPANY" : "EMBARQUE"}: ${escapeHtml(g.nombre)}</strong>
         </div>
         <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:'Segoe UI',Arial,sans-serif;">
           ${filasHtml}
@@ -2065,6 +2116,10 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
             </td>
           </tr>
         </table>
+        ${totalIc ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:-8px 0 18px 0;border-collapse:collapse;"><tr><td style="padding:10px;background:#f4f0fa;border:1px solid #d6c9ea;border-radius:6px;text-align:center;">
+              <div style="font-size:11px;color:#4b3869;font-weight:bold;text-transform:uppercase;">Intercompanies con tareas pendientes</div>
+              <div style="font-size:20px;color:#4b3869;font-weight:800;">${totalIc}</div>
+            </td></tr></table>` : ""}
         ${bloquesHtml}
         <p style="margin:18px 0 0 0;font-size:12.5px;color:#68708a;border-top:1px solid #e1e5ee;padding-top:12px;">
           Por favor, su ayuda realizando las actividades correspondientes para evitar retrasos en los embarques.<br><br>
@@ -2074,7 +2129,7 @@ function construirHtmlCorreo(listaAlertas, hoy, tituloRol, subtituloAlcance) {
       </div>
     </div>`;
 
-  return { html, totalAtrasadas, totalHoy };
+  return { html, totalAtrasadas, totalHoy, totalIc };
 }
 
 let emailSendingActive = false;
@@ -2104,7 +2159,7 @@ function scheduleEmailOutboxSync(){
 function syncEmailOutbox(){
   emailOutboxTimer = null;
   if(!(cloudMode && emailOutboxRef)) return;
-  if(!(shipmentsLoaded && microLoaded && emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail)) return;
+  if(!(shipmentsLoaded && microLoaded && icLoaded && emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail)) return;
   const ahora = new Date();
   const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
   const hoyStr = toISO(hoy);
@@ -2124,6 +2179,7 @@ function syncEmailOutbox(){
     if(fecha === hoyStr && emailConfigState.lastAutoSentDate === hoyStr) continue; // hoy ya se envió
     let alertas = [];
     shipments.forEach(sh => { alertas = alertas.concat(getAlertsForShipment(sh, dia)); });
+    alertas = alertas.concat(getAlertsForIntercompanies(dia));
     const correos = construirCorreosPorRol(alertas, dia, false, null);
     if(fecha === hoyStr){
       emailOutboxInfo.fecha = fecha;
@@ -2173,7 +2229,7 @@ function enviarAlertaPorPowerAutomate(alertas, options) {
     // Esperar a que lleguen de Firebase los destinatarios, el bloqueo diario y los feriados.
     // Antes se enviaba con la configuración por defecto (COMEX, Tiendas y Logística vacíos
     // => no se les enviaba) y sin saber si otro usuario ya había enviado (=> correos duplicados).
-    if (cloudMode && !(emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail)) return;
+    if (cloudMode && !(emailConfigLoaded && emailLogLoaded && holidaysLoadedForEmail && icLoaded)) return;
     const lastSent = emailConfigState.lastAutoSentDate || localStorage.getItem("ultimo_correo_alerta") || "";
     if (lastSent === hoyStr) return;
     if (emailSendingActive) return;
@@ -2220,20 +2276,21 @@ function construirCorreosPorRol(alertas, hoy, isManual, targetRoleKey) {
     const dest = (emailConfigState.destinatarios[grupo.key] || "").trim();
     const ccDest = (emailConfigState.cc[grupo.key] || "").trim();
     if (!dest) return;
-    const alertasRol = alertasUnicas.filter(grupo.filtrar);
+    // Las intercompanies solo le llegan a Planificación
+    const alertasRol = alertasUnicas.filter(a => grupo.key === "planificacion" || !a.esIntercompany).filter(grupo.filtrar);
     if (alertasRol.length === 0) {
       if (isManual && targetRoleKey) {
         showToast(`ℹ️ ${grupo.rol} no tiene pendientes hoy ni atrasados`);
       }
       return;
     }
-    const { html, totalAtrasadas, totalHoy } = construirHtmlCorreo(alertasRol, hoy, grupo.rol, grupo.subtitulo);
+    const { html, totalAtrasadas, totalHoy, totalIc } = construirHtmlCorreo(alertasRol, hoy, grupo.rol, grupo.subtitulo);
     const prefijoAsunto = isManual ? "🔔 Recordatorio" : "⚠️ Alertas";
     correos.push({
       area: grupo.key,
       destinatario: dest,
       cc: ccDest,
-      asunto: `${prefijoAsunto} Embarques [${grupo.rol}] (${totalAtrasadas} atrasadas · ${totalHoy} hoy)`,
+      asunto: `${prefijoAsunto} Embarques [${grupo.rol}] (${totalAtrasadas} atrasadas · ${totalHoy} hoy${totalIc ? ` · ${totalIc} intercompany pendiente${totalIc === 1 ? "" : "s"}` : ""})`,
       mensaje: html
     });
   });
@@ -2310,6 +2367,7 @@ function renderEmailConfigView(forceSyncInputs){
 
   let allAlerts = [];
   getShipmentsArray().forEach(sh => { allAlerts = allAlerts.concat(getAlertsForShipment(sh)); });
+    allAlerts = allAlerts.concat(getAlertsForIntercompanies());
   const unicas = getUniqueAlertsList(allAlerts);
 
   // Construir filas solo la primera vez para no destruir nunca los inputs escritos por el usuario
@@ -2346,15 +2404,16 @@ function renderEmailConfigView(forceSyncInputs){
       if(toInp && document.activeElement !== toInp) toInp.value = emailConfigState.destinatarios[r.key] || "";
       if(ccInp && document.activeElement !== ccInp) ccInp.value = emailConfigState.cc[r.key] || "";
     }
-    const filtradas = unicas.filter(r.filtrar);
-    let atr = 0, h = 0;
+    const filtradas = unicas.filter(a => r.key === "planificacion" || !a.esIntercompany).filter(r.filtrar);
+    let atr = 0, h = 0, icN = 0;
     filtradas.forEach(a => {
+      if(a.esIntercompany){ icN++; return; }
       const d = new Date(a.dueDate); d.setHours(0,0,0,0);
       if(d < hoy) atr++; else h++;
     });
     const countsCell = tr.querySelector(".role-counts-cell");
     if(countsCell){
-      countsCell.innerHTML = `<span class="pill" style="background:#fde3e3;color:#a81c1c;">🚨 ${atr}</span> <span class="pill" style="background:#fff3cd;color:#856404;">📌 ${h}</span>`;
+      countsCell.innerHTML = `<span class="pill" style="background:#fde3e3;color:#a81c1c;">🚨 ${atr}</span> <span class="pill" style="background:#fff3cd;color:#856404;">📌 ${h}</span>` + (icN ? ` <span class="pill" style="background:#ece6f5;color:#4b3869;" title="Intercompanies pendientes">🔄 ${icN}</span>` : "");
     }
     const btn = tr.querySelector(`button[data-sendrole="${r.key}"]`);
     if(btn) btn.disabled = (filtradas.length === 0);
@@ -2411,6 +2470,7 @@ document.addEventListener("click", (e)=>{
     syncEmailInputsToState();
     let allAlerts = [];
     getShipmentsArray().forEach(sh => { allAlerts = allAlerts.concat(getAlertsForShipment(sh)); });
+    allAlerts = allAlerts.concat(getAlertsForIntercompanies());
     enviarAlertaPorPowerAutomate(allAlerts, { manual: true });
     return;
   }
@@ -2421,6 +2481,7 @@ document.addEventListener("click", (e)=>{
     syncEmailInputsToState();
     let allAlerts = [];
     getShipmentsArray().forEach(sh => { allAlerts = allAlerts.concat(getAlertsForShipment(sh)); });
+    allAlerts = allAlerts.concat(getAlertsForIntercompanies());
     enviarAlertaPorPowerAutomate(allAlerts, { manual: true, roleKey: rk });
     return;
   }
@@ -2441,14 +2502,16 @@ function checkAllAlerts(){
     const shAlerts = getAlertsForShipment(sh);
     allAlerts = allAlerts.concat(shAlerts);
   });
-  renderAlertsUI(allAlerts);
+  const icAlerts = getAlertsForIntercompanies();
+  renderAlertsUI(allAlerts, icAlerts);
+  allAlerts = allAlerts.concat(icAlerts);
   scheduleEmailOutboxSync();
   if (allAlerts.length > 0 && (!cloudMode || (shipmentsLoaded && microLoaded))) {
     enviarAlertaPorPowerAutomate(allAlerts);
   }
   return allAlerts;
 }
-function renderAlertsUI(alerts){
+function renderAlertsUI(alerts, icAlerts){
   const adidasAlertsEl = document.getElementById("adidasAlerts");
   const reebokAlertsEl = document.getElementById("reebokAlerts");
   const consolidadoAlertsEl = document.getElementById("consolidadoAlerts");
@@ -2484,7 +2547,19 @@ function renderAlertsUI(alerts){
     consolidadoAlertsEl.innerHTML = buildBanner(alertsFor("consolidado", alerts), "Atención: Actividades atrasadas en el cronograma consolidado");
   }
   if(microAlertsEl){
-    microAlertsEl.innerHTML = buildBanner(alertsFor("microprocesos", alerts), "Pendientes Críticos según Cronograma Gantt");
+    let icBanner = "";
+    if(icAlerts && icAlerts.length){
+      const li = icAlerts.map(a => `<li><b>${escapeHtml(a.shipmentName)}</b> [<span style="font-weight:800;color:${a.marca==='ADIDAS'?'#111111':'#C00000'};">${marcaLabel(a.marca)}</span>]: ${escapeHtml(a.activityLabel)} <span class="muted">(pendiente desde ${fmtDMY(a.dueDate)})</span></li>`).join("");
+      icBanner = `
+      <div class="alert-banner danger" style="border-left-color:#4b3869;">
+        <span class="alert-icon">🔄</span>
+        <div class="alert-content">
+          <b>Intercompanies con tareas pendientes (${icAlerts.length}) · alerta para Planificación:</b>
+          <ul>${li}</ul>
+        </div>
+      </div>`;
+    }
+    microAlertsEl.innerHTML = icBanner + buildBanner(alertsFor("microprocesos", alerts), "Pendientes Críticos según Cronograma Gantt");
   }
 }
 /* =========================================================
@@ -3445,9 +3520,156 @@ const TASK_TEMPLATES = {
   "INTERCOMPANY": [{"ord": 1, "act": "Instrucciones de importación por producto"}, {"ord": 2, "act": "Trabajar Archivos Intercompany:"}, {"ord": 3, "act": "*Carga precio PVP"}, {"ord": 4, "act": "*Carga precio Intercompany"}, {"ord": 5, "act": "Elaboración Plantilla para OTN (consolidado 1)"}, {"ord": 6, "act": "Solicitar plantilla Microsite"}, {"ord": 7, "act": "Llena plantilla Microsite"}, {"ord": 8, "act": "Cargar plantilla Microsite por DM"}, {"ord": 9, "act": "Catalogar"}]
 };
 const INTERCOMPANY_KEY = "__INTERCOMPANY__";
-const microState = { items: [], selectedKey: INTERCOMPANY_KEY, statusFilter: "TODOS", search: "", editingId: null };
+const microState = { items: [], selectedKey: "", statusFilter: "TODOS", search: "", editingId: null };
 let microLoaded = false;
 let shipmentsLoaded = false;
+
+/* ---------- INTERCOMPANIES (checklist sin Gantt) ----------
+   Cada intercompany (ej. "1ERA INTERCOMPANY · DICIEMBRE 2026 · ADIDAS") se guarda en
+   medeport/intercompanies/{icId} y sus tareas en medeport/microprocesos con icId.
+   No tienen fecha: desde que se crean quedan como alerta solo para Planificación
+   hasta que todas las tareas estén en COMPLETO o N/A.
+   Se crean a mano (+ Nueva Intercompany) o solas al subir el archivo de Intercompany
+   en la Hoja de Resúmenes. Al eliminar una se marca "eliminado" (no se borra), para que
+   volver a subir el mismo archivo no la cree de nuevo. */
+const IC_GRUPO_TITULO = "Trabajar Archivos Intercompany";
+const IC_TEMPLATE = [
+  { ord: 1, act: "*Carga precio PVP" },
+  { ord: 2, act: "*Carga precio Intercompany" },
+  { ord: 3, act: "Solicitar plantilla Microsite" },
+  { ord: 4, act: "Llena plantilla Microsite" },
+  { ord: 5, act: "Cargar plantilla Microsite por DM" },
+  { ord: 6, act: "Catalogar" }
+];
+const icState = { map: {} };
+let icLoaded = false;
+function icSafeKey(s){ return normTxt(s).replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, ""); }
+function icIdFor(nombre, mes, anio, marca){
+  return "ic_" + anio + "_" + icSafeKey(mes) + "_" + icSafeKey(nombre) + "_" + icSafeKey(marca);
+}
+function isIcKey(key){ return typeof key === "string" && key.indexOf("ic_") === 0; }
+function getIntercompaniesArray(includeDeleted){
+  return Object.keys(icState.map || {})
+    .map(id => ({ ...icState.map[id], id }))
+    .filter(ic => ic && ic.nombre && (includeDeleted || !ic.eliminado));
+}
+function icLabel(ic){ return `${ic.nombre} · ${ic.mes} ${ic.anio}`; }
+function getIcTasks(icId){ return microState.items.filter(it => it && it.icId === icId); }
+function icProgress(icId){
+  const tasks = getIcTasks(icId);
+  const done = tasks.filter(isItemComplete).length;
+  return { tasks, done, total: tasks.length, complete: tasks.length > 0 && done === tasks.length };
+}
+function generateTasksForIc(ic){
+  return IC_TEMPLATE.map(t => ({
+    id: "t_" + ic.id + "_" + t.ord, icId: ic.id, shipmentId: null, proc: "INTERCOMPANY", trackMode: "SINGLE",
+    ord: t.ord, act: t.act, status: "", fecha: "", obs: ""
+  }));
+}
+// Crea las tareas que falten de cada intercompany (también si otra persona creó la intercompany)
+function ensureIntercompanyTasks(){
+  if(cloudMode && !(microLoaded && icLoaded)) return;
+  const existing = new Set(microState.items.map(it => it.id));
+  const withTasks = new Set(microState.items.filter(it => it && it.icId).map(it => it.icId));
+  const created = [];
+  getIntercompaniesArray(false).forEach(ic => {
+    if(withTasks.has(ic.id)) return;
+    generateTasksForIc(ic).forEach(t => {
+      if(existing.has(t.id)) return;
+      microState.items.push(t);
+      created.push(t);
+    });
+  });
+  if(!created.length) return;
+  saveLocalBackup();
+  if(cloudMode && microRef) microCreateIfMissing(created);
+}
+// Registra una intercompany. Devuelve {ic, nueva}. Si ya existía (aunque esté eliminada) no la toca.
+function registerIntercompany(nombre, mes, anio, marca, origen){
+  const nom = normTxt(nombre);
+  const m = normTxt(mes);
+  const mk = normTxt(marca);
+  if(!nom || !RESUMEN_MESES.includes(m) || !anio || (mk !== "ADIDAS" && mk !== "REEBOK")) return { ic: null, nueva: false };
+  const id = icIdFor(nom, m, anio, mk);
+  if(icState.map[id]) return { ic: { ...icState.map[id], id }, nueva: false };
+  const ic = { id, nombre: nom, mes: m, anio: Number(anio), marca: mk, creado: toISO(new Date()), origen: origen || "manual" };
+  icState.map[id] = ic;
+  if(cloudMode && icRef){
+    icRef.child(id).transaction(cur => (cur === null ? ic : undefined))
+      .catch(err => console.warn("No se pudo crear la intercompany:", id, err));
+  }
+  ensureIntercompanyTasks();
+  saveLocalBackup();
+  return { ic, nueva: true };
+}
+// Al subir el archivo de Intercompany en la Hoja de Resúmenes se crea el checklist de cada
+// intercompany + marca del archivo, en el mes de la hoja y el año seleccionado.
+function registerIntercompaniesFromUpload(mes, pares){
+  const anio = (resumenState.year && resumenState.year !== 0) ? resumenState.year : new Date().getFullYear();
+  const nuevas = [];
+  (pares || []).forEach(p => {
+    const r = registerIntercompany(p.nombre, mes, anio, p.marca, "resumen");
+    if(r.nueva) nuevas.push(r.ic);
+  });
+  if(nuevas.length){
+    renderMicroShipmentOptions();
+    renderMicroprocesos();
+    checkAllAlerts();
+  }
+  return nuevas;
+}
+function deleteIntercompany(icId){
+  const ic = icState.map[icId];
+  if(!ic) return;
+  icState.map[icId] = { ...ic, eliminado: true, eliminadoEl: toISO(new Date()) };
+  if(cloudMode && icRef) icRef.child(icId).update({ eliminado: true, eliminadoEl: toISO(new Date()) }).catch(err => console.warn(err));
+  const ids = getIcTasks(icId).map(t => t.id);
+  microState.items = microState.items.filter(it => it.icId !== icId);
+  microDeleteItems(ids);
+  saveLocalBackup();
+}
+// Alertas de intercompanies: una por intercompany con tareas pendientes, desde el día en que
+// se creó. Solo las recibe Planificación (ver construirCorreosPorRol).
+function getAlertsForIntercompanies(refDate){
+  const now = refDate ? new Date(refDate.getTime()) : new Date();
+  now.setHours(0,0,0,0);
+  const alerts = [];
+  getIntercompaniesArray(false).forEach(ic => {
+    const creado = parseISO(ic.creado) || now;
+    if(creado > now) return;
+    const { tasks, complete } = icProgress(ic.id);
+    if(!tasks.length || complete) return;
+    const faltan = tasks.filter(t => !isItemComplete(t)).sort((a,b)=>(Number(a.ord)||0)-(Number(b.ord)||0)).map(t => String(t.act || "").replace(/^\*/, ""));
+    alerts.push({
+      esIntercompany: true,
+      barKey: "ic_trabajo",
+      activityLabel: `${IC_GRUPO_TITULO} — faltan ${faltan.length} de ${tasks.length}: ${faltan.join(", ")}`,
+      responsable: "Planificación",
+      taskLabel: IC_GRUPO_TITULO,
+      dueDate: creado,
+      shipmentName: icLabel(ic),
+      shipmentId: ic.id,
+      marca: ic.marca,
+      shipmentMarca: ic.marca,
+      slaRisk: false,
+      slaDeficitDays: 0,
+      idealDateStr: ""
+    });
+  });
+  return alerts;
+}
+function openIcModal(){
+  const mSel = document.getElementById("ic_mes");
+  const hoy = new Date();
+  mSel.innerHTML = RESUMEN_MESES.map(m => `<option value="${m}">${m}</option>`).join("");
+  mSel.value = RESUMEN_MESES[hoy.getMonth()];
+  document.getElementById("ic_anio").value = hoy.getFullYear();
+  document.getElementById("ic_nombre").value = "";
+  document.getElementById("ic_marca").value = "ADIDAS";
+  document.getElementById("icModal").classList.add("open");
+  setTimeout(() => document.getElementById("ic_nombre").focus(), 50);
+}
+function closeIcModal(){ document.getElementById("icModal").classList.remove("open"); }
 function cleanTaskItem(item) {
   const clean = { ...item };
   Object.keys(clean).forEach(key => {
@@ -3591,28 +3813,47 @@ function renderMicroShipmentOptions(preferFilteredShipment){
       const db = getEstimatedCDDate(b);
       return (da ? da.getTime() : 0) - (db ? db.getTime() : 0);
     });
-  let html = `<option value="${INTERCOMPANY_KEY}">🔗 Intercompany (general)</option>`;
-  html += list.map(s=> {
+  // Intercompanies: primero las pendientes, luego las completas; dentro, de la más reciente a la más antigua
+  const mesIdx = (m) => RESUMEN_MESES.indexOf(m);
+  const ics = getIntercompaniesArray(false).map(ic => ({ ic, prog: icProgress(ic.id) }))
+    .sort((a,b) => (a.prog.complete - b.prog.complete)
+      || ((b.ic.anio*12 + mesIdx(b.ic.mes)) - (a.ic.anio*12 + mesIdx(a.ic.mes)))
+      || String(a.ic.nombre).localeCompare(String(b.ic.nombre))
+      || String(a.ic.marca).localeCompare(String(b.ic.marca)));
+  let html = "";
+  if(ics.length){
+    html += `<optgroup label="🔄 Intercompanies">` + ics.map(({ic, prog}) => {
+      const estado = prog.complete ? "✅ COMPLETO" : `⏳ ${prog.done}/${prog.total}`;
+      return `<option value="${ic.id}">🔄 ${escapeHtml(icLabel(ic))} · ${marcaLabel(ic.marca)} · ${estado}</option>`;
+    }).join("") + `</optgroup>`;
+  }
+  html += `<optgroup label="🚢 Embarques">` + list.map(s=> {
     const cd = getEstimatedCDDate(s);
     const cdTxt = cd ? ` · CD: ${fmtDMY(cd)}` : "";
     return `<option value="${s.id}">${marcaLabel(s.marca)} · ${escapeHtml(s.nombre)} · ${tipoLabel(s.tipo)}${cdTxt}</option>`;
-  }).join("");
+  }).join("") + `</optgroup>`;
   sel.innerHTML = html;
+  const prevIsIc = isIcKey(prev) && ics.some(x => x.ic.id === prev);
   if(globalShipmentFilter && list.length){
     sel.value = list[0].id;
-  } else if(preferFilteredShipment && isFilterActive("microprocesos") && list.length && prev === INTERCOMPANY_KEY){
-    sel.value = list[0].id;
-  } else if(prev===INTERCOMPANY_KEY || list.some(s=>s.id===prev)){
+  } else if(prevIsIc && !preferFilteredShipment){
     sel.value = prev;
-  } else {
-    sel.value = (isFilterActive("microprocesos") && list.length) ? list[0].id : INTERCOMPANY_KEY;
+  } else if(preferFilteredShipment && isFilterActive("microprocesos") && list.length){
+    sel.value = list[0].id;
+  } else if(prevIsIc || list.some(s=>s.id===prev)){
+    sel.value = prev;
+  } else if(list.length){
+    sel.value = list[0].id;
+  } else if(ics.length){
+    sel.value = ics[0].ic.id;
   }
-  microState.selectedKey = sel.value;
+  microState.selectedKey = sel.value || "";
 }
 function currentSelectionItems(){
-  if(microState.selectedKey === INTERCOMPANY_KEY){
-    return microState.items.filter(it=> it.proc==="INTERCOMPANY" && !it.shipmentId);
+  if(isIcKey(microState.selectedKey)){
+    return microState.items.filter(it=> it.icId === microState.selectedKey);
   }
+  if(!microState.selectedKey) return [];
   return microState.items.filter(it=> it.shipmentId === microState.selectedKey);
 }
 function renderMicroThead(trackMode){
@@ -3659,14 +3900,17 @@ function updateMicroArrivalHeader(sh){
   sel.className = "arrival-status-select " + (st === "YA ARRIBÓ" ? "arribo" : "transito");
 }
 document.getElementById("microArrivalStatusSelect").addEventListener("change", (e)=>{
-  if(microState.selectedKey && microState.selectedKey !== INTERCOMPANY_KEY){
+  if(microState.selectedKey && !isIcKey(microState.selectedKey) && state.shipmentsMap[microState.selectedKey]){
     setShipmentArrivalStatus(microState.selectedKey, e.target.value);
   }
 });
 function renderMicroprocesos(){
-  const isShipment = microState.selectedKey !== INTERCOMPANY_KEY;
+  const isIc = isIcKey(microState.selectedKey);
+  const isShipment = !isIc && !!microState.selectedKey;
   const sh = isShipment ? (state.shipmentsMap[microState.selectedKey] ? {...state.shipmentsMap[microState.selectedKey], id: microState.selectedKey} : null) : null;
   updateMicroArrivalHeader(sh);
+  const btnDelIc = document.getElementById("btnDeleteIc");
+  if(btnDelIc) btnDelIc.style.display = isIc ? "" : "none";
   let items = currentSelectionItems();
   const trackMode = items.length>0 ? items[0].trackMode : (sh ? trackModeFor(sh.tipo, sh.marca) : "SINGLE");
   renderMicroThead(trackMode);
@@ -3696,7 +3940,16 @@ function renderMicroprocesos(){
     return;
   }
   if(emptyEl) emptyEl.style.display = "none";
-  tbody.innerHTML = filtered.map(it=>{
+  // Intercompany: fila de título "Trabajar Archivos Intercompany" con el estado del conjunto
+  let icHeadRow = "";
+  if(isIc){
+    const prog = icProgress(microState.selectedKey);
+    const ic = icState.map[microState.selectedKey] || {};
+    const st = prog.complete ? `<span style="color:#1a7f37;font-weight:800;">COMPLETO</span>` : `<span style="color:#C00000;font-weight:800;">PENDIENTE (${prog.done}/${prog.total})</span>`;
+    const origen = ic.origen === "resumen" ? "creada al subir la Hoja de Resúmenes" : "creada manualmente";
+    icHeadRow = `<tr style="background:#dbe7f5;"><td></td><td class="wrap"><b><i>${escapeHtml(IC_GRUPO_TITULO)}:</i></b><div class="muted" style="font-size:11px;">${escapeHtml(icLabel(ic))} · ${marcaLabel(ic.marca)} · ${origen}${ic.creado ? " el " + fmtDMY(parseISO(ic.creado)) : ""}</div></td><td colspan="3">${st}</td><td></td></tr>`;
+  }
+  tbody.innerHTML = icHeadRow + filtered.map(it=>{
     const orderCell = `<td><b>${escapeHtml(String(it.ord!=null?it.ord:""))}</b></td><td class="wrap">${escapeHtml(it.act||"")}</td>`;
     const actionsCell = `<td style="white-space:nowrap;"><button class="btn small" data-maction="edit" data-id="${it.id}">✏️</button><button class="btn small danger" data-maction="delete" data-id="${it.id}">🗑️</button></td>`;
     if(trackMode === "DUAL"){
@@ -3743,13 +3996,15 @@ document.getElementById("microTbody").addEventListener("change", (e)=>{
           [itemId + "/" + dateField]: todayStr
         });
         checkAllAlerts();
+        refreshIcAfterChange(item);
         showToast("✅ Actividad completada con fecha de hoy");
         return;
       }
     }
-    
+
     microSaveField(itemId, field, newStatus);
     checkAllAlerts();
+    refreshIcAfterChange(item);
     showToast("✅ Cambio guardado");
   } else if(el.classList.contains("inline-fecha")){
     const newDate = el.value || null;
@@ -3776,8 +4031,10 @@ document.getElementById("microTbody").addEventListener("click",(e)=>{
   const id = btn.dataset.id;
   if(btn.dataset.maction==="delete"){
     if(confirm("¿Eliminar esta actividad?")){
+      const borrada = microState.items.find(it=>it.id===id);
       microState.items = microState.items.filter(it=>it.id!==id);
       microDeleteItems([id]);
+      if(borrada && borrada.icId) renderMicroShipmentOptions();
       renderMicroprocesos();
       checkAllAlerts();
       showToast("🗑️ Actividad eliminada");
@@ -3786,6 +4043,54 @@ document.getElementById("microTbody").addEventListener("click",(e)=>{
     const item = microState.items.find(it=>it.id===id);
     if(item) openMicroModal(item);
   }
+});
+// Tras cambiar una tarea de intercompany se actualiza el avance (x/6) del selector y la fila de título
+function refreshIcAfterChange(item){
+  if(!item || !item.icId) return;
+  renderMicroShipmentOptions();
+  renderMicroprocesos();
+}
+document.getElementById("btnNewIc").addEventListener("click", openIcModal);
+document.getElementById("btnIcCancel").addEventListener("click", closeIcModal);
+document.getElementById("btnIcSave").addEventListener("click", ()=>{
+  const nombre = document.getElementById("ic_nombre").value.trim();
+  const mes = document.getElementById("ic_mes").value;
+  const anio = Number(document.getElementById("ic_anio").value);
+  const marca = document.getElementById("ic_marca").value;
+  if(!nombre){ alert("Ingresa el nombre de la intercompany (ej. 1ERA INTERCOMPANY)."); return; }
+  if(!anio || anio < 2000 || anio > 2100){ alert("Ingresa un año válido."); return; }
+  const r = registerIntercompany(nombre, mes, anio, marca, "manual");
+  if(!r.ic){ alert("No se pudo crear la intercompany. Revisa los datos."); return; }
+  const existente = !r.nueva;
+  if(existente && r.ic.eliminado){
+    if(!confirm(`"${icLabel(r.ic)} · ${marcaLabel(r.ic.marca)}" se había eliminado. ¿Quieres volver a activarla con todas sus tareas en PENDIENTE?`)) return;
+    const reactivada = { ...icState.map[r.ic.id], creado: toISO(new Date()), origen: "manual" };
+    delete reactivada.eliminado; delete reactivada.eliminadoEl;
+    icState.map[r.ic.id] = reactivada;
+    if(cloudMode && icRef) icRef.child(r.ic.id).set(reactivada).catch(err => console.warn(err));
+    ensureIntercompanyTasks();
+    saveLocalBackup();
+  }
+  closeIcModal();
+  microState.selectedKey = r.ic.id;
+  renderMicroShipmentOptions();
+  const sel = document.getElementById("microShipmentSelect");
+  if(sel){ sel.value = r.ic.id; microState.selectedKey = r.ic.id; }
+  renderMicroprocesos();
+  checkAllAlerts();
+  showToast(existente && !r.ic.eliminado ? "ℹ️ Esa intercompany ya existía: se abrió su checklist" : "✅ Intercompany creada: todas sus tareas quedaron en PENDIENTE");
+});
+document.getElementById("btnDeleteIc").addEventListener("click", ()=>{
+  const id = microState.selectedKey;
+  if(!isIcKey(id) || !icState.map[id]) return;
+  const ic = icState.map[id];
+  if(!confirm(`¿Eliminar la intercompany "${icLabel(ic)} · ${marcaLabel(ic.marca)}" y todas sus tareas?\n\nNo se volverá a crear sola aunque subas otra vez el mismo archivo en la Hoja de Resúmenes.`)) return;
+  deleteIntercompany(id);
+  microState.selectedKey = "";
+  renderMicroShipmentOptions();
+  renderMicroprocesos();
+  checkAllAlerts();
+  showToast("🗑️ Intercompany eliminada");
 });
 function openMicroModal(item){
   microState.editingId = item ? item.id : null;
@@ -3821,7 +4126,10 @@ function openMicroModal(item){
   document.getElementById("microModal").classList.add("open");
 }
 function closeMicroModal(){ document.getElementById("microModal").classList.remove("open"); microState.editingId = null; }
-document.getElementById("btnAddMicro").addEventListener("click", ()=> openMicroModal(null));
+document.getElementById("btnAddMicro").addEventListener("click", ()=>{
+  if(!microState.selectedKey){ alert("Primero selecciona un embarque o una intercompany."); return; }
+  openMicroModal(null);
+});
 document.getElementById("btnMicroCancel").addEventListener("click", closeMicroModal);
 document.getElementById("btnMicroSave").addEventListener("click", ()=>{
   const act = document.getElementById("m_act").value.trim();
@@ -3844,8 +4152,9 @@ document.getElementById("btnMicroSave").addEventListener("click", ()=>{
     rbFecha = toISO(new Date());
   }
   const data = {
-    proc: microState.selectedKey===INTERCOMPANY_KEY ? "INTERCOMPANY" : (state.shipmentsMap[microState.selectedKey]||{}).tipo,
-    shipmentId: microState.selectedKey===INTERCOMPANY_KEY ? null : microState.selectedKey,
+    proc: isIcKey(microState.selectedKey) ? "INTERCOMPANY" : (state.shipmentsMap[microState.selectedKey]||{}).tipo,
+    shipmentId: isIcKey(microState.selectedKey) ? null : microState.selectedKey,
+    icId: isIcKey(microState.selectedKey) ? microState.selectedKey : null,
     trackMode: "SINGLE",
     ord: ordRaw === "" ? null : Number(ordRaw),
     act,
@@ -4101,7 +4410,11 @@ function ensureRow(mes, block, embarque, marca, grupo, meta){
   if(!Array.isArray(resumenState.months[targetMes])) resumenState.months[targetMes] = [];
   const key = rowKey(block, embarque, marca, grupo);
   let row = null;
-  Object.keys(resumenState.months).forEach(m => {
+  // Los embarques tienen nombre único y se mueven de mes según su fecha CD: se buscan en todos los meses.
+  // Las intercompanies (y Base Quick) repiten nombre cada mes ("1ERA INTERCOMPANY"): se buscan solo en
+  // el mes que se está subiendo. Antes la de diciembre se sumaba a la fila de octubre.
+  const mesesBusqueda = (block === "INGRESOS EMBARQUE") ? Object.keys(resumenState.months) : [targetMes];
+  mesesBusqueda.forEach(m => {
     if(row) return;
     const found = (resumenState.months[m] || []).find(r => rowKey(r.block, r.embarque, r.marca, r.grupo) === key);
     if(found) row = found;
@@ -4316,6 +4629,7 @@ function tryParseFormatC(aoa, mes, log){
   const soloCol = dosColumnas ? undefined : getColIdx(colMap, ["CONCEPTO", "BODEGA", "CANAL", "DESTINO"]);
   let count = 0, leidas = 0, sinBodega = 0, sinConcepto = 0, sinCantidad = 0, sinGrupo = 0;
   const conceptosNoRec = {}, gruposNoRec = {};
+  const icPares = {};
   let ultimoInter = "";
   for(let r = rowIndex + 1; r < aoa.length; r++){
     const row = aoa[r] || [];
@@ -4367,7 +4681,13 @@ function tryParseFormatC(aoa, mes, log){
     if(concepto){
       targetRow.channels[concepto] = (targetRow.channels[concepto] || 0) + Math.abs(cantidad);
     }
+    icPares[normTxt(intercompany) + "||" + marca] = { nombre: intercompany, marca };
     count++;
+  }
+  // Checklist en Microprocesos para cada intercompany + marca del archivo (solo las nuevas)
+  const icNuevas = registerIntercompaniesFromUpload(mes, Object.values(icPares));
+  if(icNuevas.length){
+    log.push({ type: "ok", msg: `🔄 Microprocesos: se crearon ${icNuevas.length} checklist(s) de intercompany en PENDIENTE (${icNuevas.map(ic => icLabel(ic) + " " + marcaLabel(ic.marca)).join("; ")}). Quedan como alerta para Planificación hasta completarlas.` });
   }
   const lista = (o) => Object.keys(o).slice(0,6).join(", ");
   const colName = (idx) => idx === undefined ? "NO ENCONTRADA" : `"${rawRow[idx]}" (col ${idx+1})`;
